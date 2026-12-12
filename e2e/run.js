@@ -1236,6 +1236,9 @@ scenario("перезапуск: подгруппы создаются через
     const matches = await waitCmd("новая подгруппа доступна для переименования", "uiQuery",
       { selector: `.group[data-depth="${depth}"]:has(.rename)` }, (rows) => rows.length === 1);
     const gid = Number(matches[0].data.gid);
+    await waitCmd("новая подгруппа из меню отображается как «Без названия»", "uiQuery",
+      { selector: `${header(gid)} .gtitle:empty`, before: true },
+      (rows) => rows[0]?.before === JSON.stringify("Без названия"));
     await cmd("uiRenameGroup", { groupId: gid, title: titles[depth] });
     const tabs = await cmd("tabsAll");
     const created = tabs.find((tab) => tab.groupId === gid);
@@ -1386,6 +1389,9 @@ scenario("перетаскивание: вкладки создают подгр
   check((await drag(tab(second), tab(first))).includes("drop-nest"), "показано создание подгруппы", null);
   const childRows = await visible(".group[data-depth='1']");
   const child = Number(childRows[0].data.gid);
+  await waitCmd("подгруппа из перетаскивания тоже отображается как «Без названия»", "uiQuery",
+    { selector: `${group(child)} .gtitle:empty`, before: true },
+    (rows) => rows[0]?.before === JSON.stringify("Без названия"));
   await waitCmd("обе вкладки в подгруппе, родитель сохранился", "tabsAll", {}, (tabs) =>
     [first, second].every((id) => tabs.some((entry) => entry.id === id && entry.groupId === child)) &&
     tabs.some((entry) => entry.groupId === parent));
