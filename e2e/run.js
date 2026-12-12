@@ -1219,6 +1219,9 @@ scenario("перезапуск: подгруппы создаются через
   };
   const child = await create(root, 1);
   const leaf = await create(child, 2);
+  const childTab = (await cmd("tabsAll")).find((tab) => tab.groupId === child);
+  check((await cmd("uiDrag", { from: header(leaf), to: `[data-key="t${childTab.id}"]`, position: 0.1 })).includes("drop-before"),
+    "показано место подгруппы перед вкладкой", null);
   await cmd("activate", { tabId: rootTab });
   await cmd("uiActivate");
   await cmd("uiClick", { selector: header(root), detail: 1 });
@@ -1228,7 +1231,8 @@ scenario("перезапуск: подгруппы создаются через
 
   const savedTree = (session) => session?.windows.some((win) => titles.every((title, depth) => {
     const group = win.groups.find((entry) => entry.title === title);
-    return group && (depth === 0 ? group.parentKey === undefined : win.groups[group.parentKey]?.title === titles[depth - 1]);
+    return group && (depth !== 2 || group.parentPosition === 0) &&
+      (depth === 0 ? group.parentKey === undefined : win.groups[group.parentKey]?.title === titles[depth - 1]);
   }));
   await waitCmd("дерево записано в снимок", "storage", { key: "lastSession" }, (session) =>
     savedTree(session) && session.windows.some((win) => win.groups.some((group) => group.title === titles[0] && !group.collapsed)));
@@ -1265,6 +1269,9 @@ scenario("перезапуск: подгруппы создаются через
     { selector: `${header(returnedLeaf)}[data-depth="2"]` }, (rows) => rows.length === 1).catch(async (err) => {
     throw new Error(err.message + "\n    видимые группы: " + JSON.stringify(await cmd("uiQuery", { selector: ".group" })));
   });
+  await waitCmd("подгруппа восстановлена перед вкладкой родителя", "uiQuery",
+    { selector: `${header(returnedLeaf)} + [data-key="t${returned[2].id}"] + [data-key="t${returned[1].id}"]` },
+    (rows) => rows.length === 1);
   await cmd("uiContext", { selector: header(returnedLeaf) });
   await cmd("uiMenuClick", { label: "Переместить на уровень выше" });
   await waitCmd("подгруппа поднялась на один уровень", "uiQuery",
@@ -1275,9 +1282,9 @@ scenario("перетаскивание: вкладки создают подгр
   await cmd("soloWindow");
   const windowId = await cmd("uiOpen");
   panelOpened = true;
-  const [first, second, outside] = await Promise.all(["a", "b", "c"].map((id) =>
+  const [first, second, outside, left, right] = await Promise.all(["a", "b", "c", "d", "e"].map((id) =>
     cmd("open", { url: page("blank", "dragTree=" + id), windowId, active: false })));
-  const parent = await cmd("groupTabs", { tabIds: [first, second], title: "Родитель" });
+  const parent = await cmd("groupTabs", { tabIds: [first, second, left, right], title: "Родитель" });
   const target = await cmd("groupTabs", { tabIds: [outside], title: "Цель" });
   const tab = (id) => `[data-key="t${id}"]`;
   const group = (id) => `[data-gid="${id}"]`;
@@ -1292,6 +1299,9 @@ scenario("перетаскивание: вкладки создают подгр
     [first, second].every((id) => tabs.some((entry) => entry.id === id && entry.groupId === child)) &&
     tabs.some((entry) => entry.groupId === parent));
   await cmd("uiRenameGroup", { groupId: child, title: "Подгруппа" });
+  const [before, after] = (await cmd("tabsAll")).filter((entry) => entry.groupId === parent).sort((a, b) => a.index - b.index);
+  check((await drag(group(child), tab(after.id), 0.1)).includes("drop-before"), "линия между вкладками видна", null);
+  await visible(`${tab(before.id)} + ${group(child)} + ${tab(first)} + ${tab(second)} + ${tab(after.id)}, ${tab(before.id)} + ${group(child)} + ${tab(second)} + ${tab(first)} + ${tab(after.id)}`);
 
   await visible(group(target));
   check((await drag(group(parent), group(target))).includes("drop-onto"), "показано вложение группы", null);

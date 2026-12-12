@@ -157,11 +157,16 @@ async function captureWindow(win) {
     });
 
   if (groups.length > 1) {
-    const parents = GroupTree.groupParents(await groupHierarchy.get(), groupMetaByFirefoxId);
+    const layout = await groupHierarchy.getLayout();
+    const parents = GroupTree.groupParents(layout.parents, groupMetaByFirefoxId);
     for (const [id, key] of groupKeyByFirefoxId) {
       let parent = parents.get(id);
       while (parent !== undefined && !groupKeyByFirefoxId.has(parent)) parent = parents.get(parent);
-      if (parent !== undefined) groups[key].parentKey = groupKeyByFirefoxId.get(parent);
+      if (parent !== undefined) {
+        groups[key].parentKey = groupKeyByFirefoxId.get(parent);
+        const position = layout.positions.get(id);
+        if (parent === parents.get(id) && position !== undefined) groups[key].parentPosition = position;
+      }
     }
   }
 
@@ -211,12 +216,12 @@ async function createSubgroup(parentId, tabIds) {
   return id;
 }
 
-async function setGroupParent(groupId, parentId) {
+async function setGroupParent(groupId, parentId, position) {
   if (parentId === undefined) return groupHierarchy.set(groupId, undefined);
   const group = await browser.tabGroups.get(groupId);
   const groups = await browser.tabGroups.query({ windowId: group.windowId });
   if (!groups.some((parent) => parent.id === parentId)) throw new Error("Родительская группа находится в другом окне");
-  await groupHierarchy.set(groupId, parentId);
+  await groupHierarchy.set(groupId, parentId, position);
   await expandGroupBranch(parentId, groups);
 }
 
@@ -1775,7 +1780,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     });
   }
   if (msg.type === "setGroupParent" && Number.isInteger(msg.groupId) &&
-      (msg.parentId === undefined || Number.isInteger(msg.parentId))) return setGroupParent(msg.groupId, msg.parentId);
+      (msg.parentId === undefined || Number.isInteger(msg.parentId))) return setGroupParent(msg.groupId, msg.parentId, msg.position);
   if (msg.type === "promoteSubgroup" && Number.isInteger(msg.groupId)) return promoteSubgroup(msg.groupId);
   if (msg.type === "patchSettings") return patchSettings(msg.patch);
   if (msg.type === "getVolumes") return Promise.resolve(Object.fromEntries(tabVolumes));

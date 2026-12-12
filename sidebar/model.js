@@ -20,9 +20,8 @@ function isGrouped(tab) {
 
 const LayoutGroupTree = typeof module !== "undefined" && module.exports ? require("../shared/group-tree.js") : SidebarGroupTree;
 
-// Нативные группы идут в порядке вкладок Firefox. Вложенные группы
-// рисуются после вкладок родителя, в том же порядке среди соседей.
-function buildLayout(tabs, groupsById, parents = new Map()) {
+// Позиция подгруппы — число вкладок родителя перед ней.
+function buildLayout(tabs, groupsById, parents = new Map(), positions = new Map()) {
   const sorted = tabs.filter((tab) => !tab.hidden).sort((a, b) => a.index - b.index);
   const pinned = [];
   const roots = [];
@@ -70,11 +69,18 @@ function buildLayout(tabs, groupsById, parents = new Map()) {
     rows.push({ kind: "group", group, count: members.length, depth });
     // В свёрнутом дереве оставляем видимой цепочку активной вкладки.
     const hideChildren = hidden || group.collapsed;
-    for (const tab of members) {
-      if (!hideChildren || tab.active) rows.push({ kind: "tab", tab, groupId: group.id, depth });
+    const slots = new Map();
+    for (const child of children) {
+      const position = Math.min(positions.get(child.group.id) ?? members.length, members.length);
+      if (!slots.has(position)) slots.set(position, []);
+      slots.get(position).push({ node: child, depth: depth + 1, hidden: hideChildren });
     }
-    for (let i = children.length - 1; i >= 0; i--) {
-      stack.push({ node: children[i], depth: depth + 1, hidden: hideChildren });
+    for (let i = members.length; i >= 0; i--) {
+      const tab = members[i];
+      if (tab && (!hideChildren || tab.active)) stack.push({ node: { kind: "tab", tab, groupId: group.id, depth } });
+      const childrenAtPosition = slots.get(i);
+      if (!childrenAtPosition) continue;
+      for (let j = childrenAtPosition.length - 1; j >= 0; j--) stack.push(childrenAtPosition[j]);
     }
   }
 
@@ -189,7 +195,7 @@ function groupMembers(tabsById, groupId) {
 }
 
 // Середина цели вкладывает дерево, край меняет порядок среди соседей.
-function planGroupDrop(groupId, target, tabsById, parents = new Map()) {
+function planGroupDrop(groupId, target, tabsById, parents = new Map(), positions = new Map()) {
   const memberIds = groupMembers(tabsById, groupId).map((t) => t.id);
 
   if (target.kind === "end") return { groupId, memberIds, anchor: { end: true } };
@@ -211,15 +217,23 @@ function planGroupDrop(groupId, target, tabsById, parents = new Map()) {
 
   if (!LayoutGroupTree.canSetParent(parents, groupId, otherGroupId)) return null;
   if (target.zone === "onto") {
-    if (parents.get(groupId) === otherGroupId) return null;
     return { groupId, memberIds, parentId: otherGroupId, anchor: null };
+  }
+  if (target.kind === "tab") {
+    const members = groupMembers(tabsById, otherGroupId).filter((tab) => !tab.hidden);
+    const index = members.findIndex((tab) => tab.id === target.tabId);
+    if (index < 0) return null;
+    return { groupId, memberIds, parentId: otherGroupId, position: index + (side === "after" ? 1 : 0), anchor: null };
   }
   const other = groupMembers(tabsById, otherGroupId);
   if (other.length === 0) return null;
   const edge = side === "before" ? other[0] : other[other.length - 1];
   const parentId = parents.get(otherGroupId);
   const plan = { groupId, memberIds, anchor: { tabId: edge.id, side } };
-  if (parentId !== undefined) plan.parentId = parentId;
+  if (parentId !== undefined) {
+    plan.parentId = parentId;
+    plan.position = positions.get(otherGroupId);
+  }
   return plan;
 }
 

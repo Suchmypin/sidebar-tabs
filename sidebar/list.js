@@ -185,7 +185,7 @@ function finishFlip(flip) {
 
 function render() {
   const all = [...state.tabs.values()];
-  const { pinned, rows } = buildLayout(all, state.groups, state.groupParents);
+  const { pinned, rows } = buildLayout(all, state.groups, state.groupParents, state.groupPositions);
 
   state.dups = new Map();
   state.dupsToClose = [];

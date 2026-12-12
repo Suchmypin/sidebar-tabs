@@ -243,10 +243,14 @@ test("planGroupDrop: рядом с вкладкой вне групп — пря
   assert.deepEqual(plan, { groupId: 5, memberIds: [3, 4], anchor: { tabId: 8, side: "after" } });
 });
 
-test("planGroupDrop: цель внутри чужой группы притягивается к её краю", () => {
+test("planGroupDrop: края вкладки размещают подгруппу между вкладками родителя", () => {
   const tabs = layoutWithGroups();
-  assert.deepEqual(planGroupDrop(5, { kind: "tab", tabId: 7, zone: "before" }, tabs).anchor, { tabId: 6, side: "before" });
-  assert.deepEqual(planGroupDrop(5, { kind: "tab", tabId: 6, zone: "after" }, tabs).anchor, { tabId: 7, side: "after" });
+  const before = planGroupDrop(5, { kind: "tab", tabId: 7, zone: "before" }, tabs);
+  const after = planGroupDrop(5, { kind: "tab", tabId: 6, zone: "after" }, tabs);
+  assert.deepEqual(before, { groupId: 5, memberIds: [3, 4], parentId: 7, position: 1, anchor: null });
+  assert.deepEqual(after, before);
+  const { rows } = buildLayout([...tabs.values()], groups({ id: 5 }, { id: 7 }), new Map([[5, 7]]), new Map([[5, 1]]));
+  assert.deepEqual(shape(rows).slice(shape(rows).indexOf("g7:2"), -1), ["g7:2", "t6", "g5:2", "t3", "t4", "t7"]);
 });
 
 test("planGroupDrop: на заголовок чужой группы — перед ней или после неё", () => {

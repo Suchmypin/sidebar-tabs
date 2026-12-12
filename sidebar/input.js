@@ -243,9 +243,10 @@ function indicatorFor(target, kind) {
   const targetTab = state.tabs.get(target.tabId);
   const gid = target.kind === "group" ? target.groupId : targetTab?.groupId;
   if (kind === "group") {
-    const plan = planGroupDrop(dragGroupId, target, state.tabs, state.groupParents);
+    const plan = planGroupDrop(dragGroupId, target, state.tabs, state.groupParents, state.groupPositions);
     if (!plan) return [null];
     if (target.zone === "onto") return [els.get("g" + gid), "drop-onto"];
+    if (plan.position !== undefined && target.kind === "tab") return [els.get("t" + target.tabId), "drop-" + target.zone];
     if (state.groups.has(gid)) return groupEdgeIndicator(gid, target.zone);
     return anchorIndicator(plan.anchor);
   }
@@ -467,13 +468,14 @@ async function executeDrop(ids, target, createSubgroups = true) {
 // одной через tabs.move разрывал бы группу — первая же унесённая вкладка
 // перестаёт соседствовать с остальными и выпадает из неё.
 async function executeGroupDrop(gid, target) {
-  const plan = planGroupDrop(gid, target, state.tabs, state.groupParents);
+  const plan = planGroupDrop(gid, target, state.tabs, state.groupParents, state.groupPositions);
   if (!plan) return;
   const foreign = !state.groups.has(gid);
+  const moveParent = { type: "setGroupParent", groupId: gid, parentId: plan.parentId, position: plan.position };
 
   try {
     if (!plan.anchor && !foreign) {
-      await browser.runtime.sendMessage({ type: "setGroupParent", groupId: gid, parentId: plan.parentId });
+      await browser.runtime.sendMessage(moveParent);
       return;
     }
     if (typeof browser.tabGroups.move !== "function") return;
@@ -491,7 +493,7 @@ async function executeGroupDrop(gid, target) {
         await browser.tabGroups.move(gid, { index: index + (index - first.index) });
       }
     }
-    await browser.runtime.sendMessage({ type: "setGroupParent", groupId: gid, parentId: plan.parentId });
+    await browser.runtime.sendMessage(moveParent);
   } catch (err) {
     report(err);
   }

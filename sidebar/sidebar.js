@@ -49,6 +49,7 @@ const state = {
   tabs: new Map(),
   groups: new Map(),
   groupParents: new Map(),
+  groupPositions: new Map(),
   selected: new Set(),
   anchorId: null,
   orderedIds: [],
@@ -235,6 +236,7 @@ function listenSettings() {
     if (area === "session" && changes[key]) {
       hierarchyChanged = true;
       state.groupParents = SidebarGroupTree.readGroupParents(changes[key].newValue);
+      state.groupPositions = SidebarGroupTree.readGroupPositions(changes[key].newValue);
       scheduleRender();
     }
     if (area !== "local") return;
@@ -251,6 +253,7 @@ function listenSettings() {
   browser.storage.session?.get(key).then((stored) => {
     if (hierarchyChanged) return;
     state.groupParents = SidebarGroupTree.readGroupParents(stored[key]);
+    state.groupPositions = SidebarGroupTree.readGroupPositions(stored[key]);
     scheduleRender();
   }).catch(report);
 }
