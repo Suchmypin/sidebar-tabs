@@ -1307,7 +1307,13 @@ scenario("перетаскивание: вкладки создают подгр
     tabs.some((entry) => entry.groupId === parent));
   await cmd("uiRenameGroup", { groupId: child, title: "Подгруппа" });
   const [before, after] = (await cmd("tabsAll")).filter((entry) => entry.groupId === parent).sort((a, b) => a.index - b.index);
-  check((await drag(group(child), tab(after.id), 0.1)).includes("drop-before"), "линия между вкладками видна", null);
+  const hover = await cmd("uiDrag", { from: group(child), to: tab(after.id), hover: [
+    { position: 0.29 }, { position: 0.37 }, { position: 0.49 }, { position: 0.30 },
+    { position: 0.23, gutter: true }, { position: 0.37, gutter: true },
+  ] });
+  check(hover.map((cls) => cls.match(/drop-\w+/)?.[0]).join() ===
+    ["drop-before", "drop-before", "drop-onto", "drop-onto", "drop-before", "drop-before"].join(),
+  "линия держится у границы, в отступе и при броске", hover);
   await visible(`${tab(before.id)} + ${group(child)} + ${tab(first)} + ${tab(second)} + ${tab(after.id)}, ${tab(before.id)} + ${group(child)} + ${tab(second)} + ${tab(first)} + ${tab(after.id)}`);
   const branch = [tab(before.id), group(child), tab(first), tab(second), tab(after.id)];
   const continuous = (rows) => rows.every(({ rect }, index) => {
@@ -1325,7 +1331,10 @@ scenario("перетаскивание: вкладки создают подгр
   const treeOrder = (keys) => waitCmd("вкладки и подгруппа заняли нужный порядок", "uiQuery",
     { selector: `${tab(before.id)}, ${tab(after.id)}, ${group(child)}` },
     (rows) => rows.map((row) => row.data.key).join() === keys.join());
-  await drag(tab(after.id), group(child), 0.1);
+  const gap = await cmd("uiDrag", { from: tab(after.id), to: group(child), hover: [
+    { position: 0.28 }, { position: -0.07, gutter: true, leave: true },
+  ] });
+  check(gap.every((cls) => cls.includes("drop-before")), "линия сохраняется в зазоре после ложного ухода", gap);
   await treeOrder([`t${before.id}`, `t${after.id}`, `g${child}`]);
   await drag(tab(before.id), group(child), 0.9);
   await treeOrder([`t${after.id}`, `g${child}`, `t${before.id}`]);

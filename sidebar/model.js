@@ -359,13 +359,18 @@ function rangeBetween(orderedIds, fromId, toId) {
 }
 
 // Зона броска по вертикальной позиции курсора внутри строки. Для вкладки:
-// верхняя/нижняя четверть — вставка до/после, середина — "на неё" (группировка).
+// Верхняя и нижняя трети — вставка, средняя — группировка.
 // Для закреплённых иконок зона определяется по горизонтали и "onto" не бывает.
-function dropZone(offset, size, allowOnto) {
-  if (!allowOnto) return offset < size / 2 ? "before" : "after";
-  if (offset < size * 0.25) return "before";
-  if (offset > size * 0.75) return "after";
-  return "onto";
+function dropZone(offset, size, allowOnto, previous) {
+  const slop = Math.min(2, size / 12);
+  const before = size / (allowOnto ? 3 : 2);
+  const after = size - before;
+  if (previous === "before" && offset < before + slop) return "before";
+  if (previous === "after" && offset >= after - slop) return "after";
+  if (previous === "onto" && offset >= before - slop && offset < after + slop) return "onto";
+  if (offset < before) return "before";
+  if (allowOnto && offset < after) return "onto";
+  return "after";
 }
 
 // ---------------------------------------------------------------- дубликаты

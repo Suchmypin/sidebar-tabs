@@ -251,20 +251,30 @@
         const view = panel();
         const from = view.document.querySelector(cmd.from);
         const to = view.document.querySelector(cmd.to);
-        const rect = to.getBoundingClientRect();
         const dataTransfer = new view.DataTransfer();
-        const event = (type) => new view.DragEvent(type, {
-          bubbles: true, cancelable: true, dataTransfer,
-          clientX: rect.left + rect.width / 2,
-          clientY: rect.top + rect.height * cmd.position,
-        });
-        from.dispatchEvent(event("dragstart"));
-        to.dispatchEvent(event("dragover"));
-        const indicator = view.document.querySelector(".drop-onto, .drop-nest, .drop-before, .drop-after");
-        const feedback = indicator?.className ?? "";
-        to.dispatchEvent(event("drop"));
-        from.dispatchEvent(event("dragend"));
-        return feedback;
+        const dispatch = (type, { position, gutter }, recipient) => {
+          const rect = to.getBoundingClientRect();
+          const clientX = gutter ? view.document.getElementById("rows").getBoundingClientRect().left + 1 : rect.left + rect.width / 2;
+          const clientY = rect.top + rect.height * position;
+          const el = recipient || (gutter ? view.document.elementFromPoint(clientX, clientY) : to);
+          el.dispatchEvent(new view.DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+        };
+        const steps = cmd.hover || [{ position: cmd.position }];
+        const end = steps.at(-1);
+        const trace = [];
+        dispatch("dragstart", steps[0], from);
+        for (const step of steps) {
+          dispatch("dragover", step);
+          if (step.leave) {
+            dispatch("dragleave", step, to);
+            await new Promise((resolve) => view.setTimeout(resolve, 120));
+          }
+          const indicator = view.document.querySelector(".drop-onto, .drop-nest, .drop-before, .drop-after, .drop-end");
+          trace.push(indicator?.className ?? "");
+        }
+        dispatch("drop", end);
+        dispatch("dragend", end, from);
+        return cmd.hover ? trace : trace[0];
       }
       case "uiRenameGroup": {
         const view = panel();

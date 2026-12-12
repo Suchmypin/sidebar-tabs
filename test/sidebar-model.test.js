@@ -198,6 +198,12 @@ test("dropZone: края строки — вставка, середина — �
   assert.equal(dropZone(2, 24, true), "before");
   assert.equal(dropZone(12, 24, true), "onto");
   assert.equal(dropZone(22, 24, true), "after");
+  assert.equal(dropZone(7, 24, true), "before");
+  assert.equal(dropZone(17, 24, true), "after");
+  assert.equal(dropZone(9, 24, true, "before"), "before");
+  assert.equal(dropZone(10, 24, true, "before"), "onto");
+  assert.equal(dropZone(7, 24, true, "onto"), "onto");
+  assert.equal(dropZone(15, 24, true, "after"), "after");
   assert.equal(dropZone(11, 24, false), "before");
   assert.equal(dropZone(13, 24, false), "after");
 });

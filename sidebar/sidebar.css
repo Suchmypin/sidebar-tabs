@@ -213,6 +213,7 @@ button:not(:disabled),
 }
 
 .pin {
+  position: relative;
   width: var(--unit-30);
   height: var(--unit-30);
   display: flex;
@@ -832,22 +833,44 @@ button:not(:disabled),
   opacity: 0.4;
 }
 
-.tab.drop-before,
-.group.drop-before {
-  box-shadow: inset 0 var(--unit-2) 0 var(--accent);
+#rows > :is(.drop-before, .drop-after)::before,
+.pin:is(.drop-before, .drop-after)::before {
+  content: "";
+  position: absolute;
+  background: var(--accent);
+  border-radius: var(--radius-tiny);
+  pointer-events: none;
+  z-index: 1;
 }
 
-.tab.drop-after,
-.group.drop-after {
-  box-shadow: inset 0 calc(-1 * var(--unit-2)) 0 var(--accent);
+#rows > :is(.drop-before, .drop-after)::before {
+  inset-inline: var(--unit-2);
+  block-size: var(--unit-2);
 }
 
-.pin.drop-before {
-  box-shadow: inset var(--unit-2) 0 0 var(--accent);
+#rows > .drop-before::before {
+  inset-block-start: calc(-1 * (var(--row-space) + var(--unit-2)) / 2);
 }
 
-.pin.drop-after {
-  box-shadow: inset calc(-1 * var(--unit-2)) 0 0 var(--accent);
+#rows > .drop-after::before {
+  inset-block-end: calc(-1 * (var(--drop-gap, var(--unit-1)) + var(--unit-2)) / 2);
+}
+
+#rows > .drop-after:has(+ .group[data-key]) {
+  --drop-gap: var(--unit-4);
+}
+
+.pin:is(.drop-before, .drop-after)::before {
+  inset-block: var(--unit-2);
+  inline-size: var(--unit-2);
+}
+
+.pin.drop-before::before {
+  left: 0;
+}
+
+.pin.drop-after::before {
+  right: 0;
 }
 
 .drop-onto,

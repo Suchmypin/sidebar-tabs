@@ -168,6 +168,7 @@ const GROUP_MIME = "application/x-sidebar-tabs-group";
 const URL_TYPES = ["text/x-moz-url", "text/uri-list"];
 const AUTOSCROLL_EDGE = 36;
 const EXPAND_DELAY_MS = 600;
+const DRAG_LEAVE_DELAY_MS = 80;
 const MAX_DROPPED_URLS = 20;
 
 const $dragImage = document.getElementById("drag-image");
@@ -175,6 +176,8 @@ const $dragImage = document.getElementById("drag-image");
 let dragTabIds = null;
 let dragGroupId = null;
 let dropMarked = null;
+let lastDropTarget = null;
+let dragLeaveTimer = null;
 
 function dragKind(dt) {
   const types = dt.types;
@@ -189,37 +192,61 @@ function markDrop(el, cls) {
     dropMarked.el.classList.remove(dropMarked.cls);
     dropMarked = null;
   }
-  if (el && !dropMarked) {
+  if (el && !el.classList.contains(cls)) {
     el.classList.add(cls);
     dropMarked = { el, cls };
   }
 }
 
-function dropTargetAt(e, kind) {
-  const node = elementOf(e.target);
+// По высоте находим строку под курсором, когда он в боковом отступе
+// или между строками. Уходящие строки FLIP остаются в хвосте DOM.
+function rowAtDragHeight(clientY) {
+  const y = clientY - $rows.getBoundingClientRect().top;
+  const rows = $rows.children;
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    const row = rows[mid];
+    if (row.dataset.key && row.offsetTop <= y) low = mid + 1;
+    else high = mid;
+  }
+  const before = rows[low - 1];
+  const after = rows[low]?.dataset.key ? rows[low] : null;
+  if (!before) return after;
+  const fromBefore = y - before.offsetTop - before.offsetHeight;
+  if (!after || fromBefore <= 0) return before;
+  const previousKey = lastDropTarget?.kind === "tab" ? "t" + lastDropTarget.tabId : "g" + lastDropTarget?.groupId;
+  if (before.dataset.key === previousKey && lastDropTarget.zone === "after") return before;
+  if (after.dataset.key === previousKey && lastDropTarget.zone === "before") return after;
+  return fromBefore <= after.offsetTop - y ? before : after;
+}
+
+function dropTargetAt({ clientX, clientY, target }, kind) {
+  const node = elementOf(target);
   if (!node) return null;
-
-  const tabEl = node.closest("[data-id]");
-  if (tabEl) {
-    const r = tabEl.getBoundingClientRect();
-    if (tabEl.classList.contains("pin")) {
-      if (kind !== "tabs") return null;
-      return { kind: "tab", tabId: Number(tabEl.dataset.id), zone: dropZone(e.clientX - r.left, r.width, false) };
-    }
-    const zone = dropZone(e.clientY - r.top, r.height, hasGroups && (kind !== "group" || tabEl.classList.contains("in-group")));
-    return { kind: "tab", tabId: Number(tabEl.dataset.id), zone };
+  const pin = node.closest(".pin[data-id]");
+  if (pin) {
+    if (kind !== "tabs") return null;
+    const r = pin.getBoundingClientRect();
+    const tabId = Number(pin.dataset.id);
+    const previous = lastDropTarget?.tabId === tabId ? lastDropTarget.zone : undefined;
+    return { kind: "tab", tabId, zone: dropZone(clientX - r.left, r.width, false, previous) };
   }
 
-  const groupEl = node.closest("[data-gid]");
-  if (groupEl && hasGroups) {
-    const r = groupEl.getBoundingClientRect();
-    const y = e.clientY - r.top;
-    const zone = dropZone(y, r.height, true);
-    return { kind: "group", groupId: Number(groupEl.dataset.gid), zone };
+  if (!$scroll.contains(node)) return null;
+  const row = node.closest("#rows > [data-key]") || ($rows.contains(node) ? rowAtDragHeight(clientY) : null);
+  if (!row) return { kind: "end" };
+  const r = row.getBoundingClientRect();
+  if (row.dataset.gid !== undefined) {
+    const groupId = Number(row.dataset.gid);
+    const previous = lastDropTarget?.groupId === groupId ? lastDropTarget.zone : undefined;
+    return { kind: "group", groupId, zone: dropZone(clientY - r.top, r.height, true, previous) };
   }
-
-  if ($scroll.contains(node)) return { kind: "end" };
-  return null;
+  const tabId = Number(row.dataset.id);
+  const previous = lastDropTarget?.tabId === tabId ? lastDropTarget.zone : undefined;
+  const allowOnto = hasGroups && (kind !== "group" || row.classList.contains("in-group"));
+  return { kind: "tab", tabId, zone: dropZone(clientY - r.top, r.height, allowOnto, previous) };
 }
 
 // Где рисовать индикатор для якоря "до/после вкладки": у первой вкладки
@@ -245,7 +272,7 @@ function indicatorFor(target, kind) {
   if (kind === "group") {
     const plan = planGroupDrop(dragGroupId, target, state.tabs, state.groupParents, state.groupPositions);
     if (!plan) return [null];
-    if (target.zone === "onto") return [els.get("g" + gid), "drop-onto"];
+    if (target.zone === "onto") return [els.get(target.kind === "tab" ? "t" + target.tabId : "g" + gid), "drop-onto"];
     if (plan.position !== undefined && target.kind === "tab") return [els.get("t" + target.tabId), "drop-" + target.zone];
     if (state.groups.has(gid)) return groupEdgeIndicator(gid, target.zone);
     return anchorIndicator(plan.anchor);
@@ -279,12 +306,16 @@ function groupEdgeIndicator(gid, zone) {
 let scrollSpeed = 0;
 let scrollRaf = 0;
 let lastDragOver = 0;
+let scrollDragPoint = null;
 
-function updateAutoscroll(e) {
+function updateAutoscroll(e, kind) {
+  scrollSpeed = 0;
+  scrollDragPoint = null;
+  if (!$scroll.contains(elementOf(e.target))) return;
+  scrollDragPoint = { clientX: e.clientX, clientY: e.clientY, kind };
   const r = $scroll.getBoundingClientRect();
   const fromTop = e.clientY - r.top;
   const fromBottom = r.bottom - e.clientY;
-  scrollSpeed = 0;
   if (fromTop < AUTOSCROLL_EDGE) scrollSpeed = -Math.ceil((AUTOSCROLL_EDGE - Math.max(fromTop, 0)) / 3);
   else if (fromBottom < AUTOSCROLL_EDGE) scrollSpeed = Math.ceil((AUTOSCROLL_EDGE - Math.max(fromBottom, 0)) / 3);
   lastDragOver = performance.now();
@@ -293,8 +324,13 @@ function updateAutoscroll(e) {
 
 function autoscrollTick() {
   scrollRaf = 0;
-  if (!scrollSpeed || performance.now() - lastDragOver > 400) return;
+  if (!scrollSpeed || !scrollDragPoint || performance.now() - lastDragOver > 400) return;
+  const before = $scroll.scrollTop;
   $scroll.scrollTop += scrollSpeed;
+  if ($scroll.scrollTop === before) return;
+  const { clientX, clientY, kind } = scrollDragPoint;
+  const target = document.elementFromPoint(clientX, clientY);
+  updateDropFeedback({ clientX, clientY, target }, kind);
   scrollRaf = requestAnimationFrame(autoscrollTick);
 }
 
@@ -319,11 +355,25 @@ function updateHoverExpand(target, kind) {
 }
 
 function clearDragFeedback() {
+  clearTimeout(dragLeaveTimer);
+  clearDropTarget();
+  for (const el of document.querySelectorAll(".dragging")) el.classList.remove("dragging");
+}
+
+function clearDropTarget() {
+  lastDropTarget = null;
   markDrop(null);
   scrollSpeed = 0;
-  clearTimeout(expandTimer);
-  expandGid = null;
-  for (const el of document.querySelectorAll(".dragging")) el.classList.remove("dragging");
+  scrollDragPoint = null;
+  updateHoverExpand(null, null);
+}
+
+function updateDropFeedback(point, kind) {
+  const target = dropTargetAt(point, kind);
+  const [el, cls] = target ? indicatorFor(target, kind) : [null];
+  lastDropTarget = el ? target : null;
+  markDrop(el, cls);
+  updateHoverExpand(target, kind);
 }
 
 // «в 1 вкладке», «в 3 вкладках».
@@ -374,21 +424,20 @@ document.addEventListener("dragstart", (e) => {
 document.addEventListener("dragover", (e) => {
   const kind = dragKind(e.dataTransfer);
   if (!kind) return;
+  clearTimeout(dragLeaveTimer);
   e.preventDefault();
   if (kind !== "url") e.dataTransfer.dropEffect = "move";
-  updateAutoscroll(e);
-  const target = dropTargetAt(e, kind);
-  const [el, cls] = target ? indicatorFor(target, kind) : [null];
-  markDrop(el, cls);
-  updateHoverExpand(target, kind);
+  updateAutoscroll(e, kind);
+  updateDropFeedback(e, kind);
 });
 
 document.addEventListener("dragleave", (e) => {
-  if (!e.relatedTarget) {
-    markDrop(null);
-    scrollSpeed = 0;
-    updateHoverExpand(null, null);
-  }
+  if (e.relatedTarget || !dragKind(e.dataTransfer)) return;
+  const underPointer = document.elementFromPoint(e.clientX, e.clientY);
+  if (underPointer && underPointer !== e.target && $scroll.contains(underPointer)) return;
+  // Firefox может прислать leave без relatedTarget и при переходе внутри панели.
+  clearTimeout(dragLeaveTimer);
+  dragLeaveTimer = setTimeout(clearDropTarget, DRAG_LEAVE_DELAY_MS);
 });
 
 document.addEventListener("dragend", (e) => {
