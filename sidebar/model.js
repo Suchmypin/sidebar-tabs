@@ -4,8 +4,8 @@
  * Чистая логика боковой панели — без DOM и без browser.*, чтобы её можно было
  * покрыть юнит-тестами в node. sidebar.js только исполняет то, что решено здесь.
  *
- * Каждая группа остаётся нативной группой Firefox. Связи между группами
- * задают вложенность, которую рисует боковая панель.
+ * Группа с вкладками нативная. Группа, содержащая только подгруппы,
+ * существует в дереве боковой панели.
  */
 
 const NO_GROUP = -1;
@@ -58,7 +58,12 @@ function directGroupOrder(parentId, tabsById, parents, positions) {
   for (const tab of [...tabsById.values()].sort((a, b) => a.index - b.index)) {
     if (tab.hidden) continue;
     if (tab.groupId === parentId) memberIds.push(tab.id);
-    if (parents.get(tab.groupId) === parentId) groupIds.add(tab.groupId);
+    for (let child = tab.groupId; parents.has(child); child = parents.get(child)) {
+      if (parents.get(child) === parentId) {
+        groupIds.add(child);
+        break;
+      }
+    }
   }
   return mixedGroupOrder(memberIds, [...groupIds], positions);
 }
@@ -75,6 +80,7 @@ function insertAtDrop(rows, target, added) {
 }
 
 function buildLayout(tabs, groupsById, parents = new Map(), positions = new Map()) {
+  parents = LayoutGroupTree.groupParents(parents);
   const sorted = tabs.filter((tab) => !tab.hidden).sort((a, b) => a.index - b.index);
   const pinned = [];
   const roots = [];
@@ -88,6 +94,13 @@ function buildLayout(tabs, groupsById, parents = new Map(), positions = new Map(
     } else {
       let node = nodes.get(tab.groupId);
       if (!node) {
+        for (let id = parents.get(tab.groupId); id !== undefined; id = parents.get(id)) {
+          const folder = groupsById.get(id);
+          if (!folder?.folder || nodes.has(id)) continue;
+          const ancestor = { kind: "group", group: folder, tabs: [], children: [], active: false };
+          nodes.set(id, ancestor);
+          roots.push(ancestor);
+        }
         const group = groupsById.get(tab.groupId) || { id: tab.groupId, title: "", color: "grey", collapsed: false };
         node = { kind: "group", group, tabs: [], children: [], active: false };
         nodes.set(group.id, node);
@@ -201,6 +214,7 @@ function planDrop(draggedIds, target, tabsById, parents = new Map(), createSubgr
     if (anyPinned) return null;
     if (target.zone === "before" || target.zone === "after") {
       const members = groupMembers(tabsById, target.groupId);
+      if (!members.length) members.push(...groupBranchMembers(tabsById, target.groupId, parents));
       const edge = target.zone === "before" ? members[0] : members.at(-1);
       if (!edge || dragged.includes(edge.id)) return null;
       const parentId = parents.get(target.groupId);
@@ -244,9 +258,23 @@ function groupMembers(tabsById, groupId) {
   return members.sort((a, b) => a.index - b.index);
 }
 
+function groupBranchMembers(tabsById, groupId, parents) {
+  const members = [];
+  for (const tab of tabsById.values()) {
+    for (let id = tab.groupId; id !== undefined; id = parents.get(id)) {
+      if (id !== groupId) continue;
+      members.push(tab);
+      break;
+    }
+  }
+  return members.sort((a, b) => a.index - b.index);
+}
+
 // Середина цели вкладывает дерево, край меняет порядок среди соседей.
 function planGroupDrop(groupId, target, tabsById, parents = new Map(), positions = new Map()) {
-  const memberIds = groupMembers(tabsById, groupId).map((t) => t.id);
+  const own = groupMembers(tabsById, groupId);
+  const members = own.length ? own : groupBranchMembers(tabsById, groupId, parents);
+  const memberIds = members.map((t) => t.id);
 
   if (target.kind === "end") return { groupId, memberIds, anchor: { end: true } };
 
@@ -276,6 +304,7 @@ function planGroupDrop(groupId, target, tabsById, parents = new Map(), positions
     return { groupId, memberIds, parentId: otherGroupId, position: index + (side === "after" ? 1 : 0), anchor: null };
   }
   const other = groupMembers(tabsById, otherGroupId);
+  if (!other.length) other.push(...groupBranchMembers(tabsById, otherGroupId, parents));
   if (other.length === 0) return null;
   const edge = side === "before" ? other[0] : other[other.length - 1];
   const parentId = parents.get(otherGroupId);
@@ -566,6 +595,7 @@ if (typeof module !== "undefined" && module.exports) {
     GROUP_COLORS,
     isGrouped,
     buildLayout,
+    groupBranchMembers,
     iconFor,
     planDrop,
     planGroupDrop,

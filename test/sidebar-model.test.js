@@ -92,6 +92,25 @@ test("иерархия групп запрещает цикл и поднима�
   assert.deepEqual([...(await tree.get())], [[3, 1]]);
 });
 
+test("папка без своих вкладок сохраняет ветку и порядок при возвращении вкладки", async () => {
+  const { createGroupHierarchy } = require("../shared/group-tree.js");
+  const tree = createGroupHierarchy(null, () => {});
+  await tree.set(20, 10, 0.5);
+  await tree.remove(10, { id: 10, folder: true });
+  const folders = (await tree.getLayout()).folders;
+  const native = groups(folders.get(10), { id: 20 });
+  const tabs = [tab(1, 0, { groupId: 20 })];
+  assert.deepEqual(shape(buildLayout(tabs, native, await tree.get()).rows), ["g10:0", "g20:1", "t1"]);
+  await tree.materialize(10, 11);
+  assert.deepEqual([...(await tree.get())], [[20, 11]]);
+  assert.equal((await tree.getLayout()).positions.get(20), 0.5);
+  assert.equal((await tree.getLayout()).folders.size, 0);
+  await tree.remove(11, { id: 11, folder: true });
+  await tree.remove(20);
+  assert.deepEqual([...(await tree.get())], []);
+  assert.equal((await tree.getLayout()).folders.size, 0);
+});
+
 // ---------------------------------------------------------------- planDrop
 
 test("planDrop: бросок на середину вкладки вне группы создаёт новую группу с ней", () => {

@@ -26,6 +26,14 @@ const sessionStore = SessionStore.createSessionStore(browser.storage.local);
 const { listBackups } = sessionStore;
 const GroupTree = inNode ? require("./shared/group-tree.js") : globalThis.SidebarGroupTree;
 const groupHierarchy = GroupTree.createGroupHierarchy(browser.storage.session, scheduleSave);
+const convertingGroups = new Set();
+let groupOperation = Promise.resolve();
+
+function changeGroup(task) {
+  const result = groupOperation.then(task);
+  groupOperation = result.catch(() => {});
+  return result;
+}
 const SessionRestore = inNode ? require("./shared/session-restore.js") : globalThis.SidebarSessionRestore;
 const { createRestoreCoordinator, restoreStep } = SessionRestore;
 const { restoreWindows, restoreIntoWindow, restoreGroupsInWindow } = SessionRestore.createSessionExecutor(
@@ -131,8 +139,16 @@ async function captureWindow(win) {
   // Групп в окне нет (видно по самим вкладкам) — не спрашиваем о них Firefox.
   const grouped = (win.tabs || []).some((tab) => tab.groupId !== undefined && tab.groupId !== -1);
   const groupMetaByFirefoxId = grouped ? await queryGroupsByFirefoxId(win.id) : new Map();
+  const layout = grouped ? await groupHierarchy.getLayout() : null;
   const groupKeyByFirefoxId = new Map();
   const groups = [];
+  function groupKey(id, meta) {
+    if (!groupKeyByFirefoxId.has(id)) {
+      groupKeyByFirefoxId.set(id, groups.length);
+      groups.push({ title: meta.title, color: meta.color, collapsed: meta.collapsed, ...(meta.folder && { folder: true }) });
+    }
+    return groupKeyByFirefoxId.get(id);
+  }
 
   const tabs = (win.tabs || [])
     .filter((tab) => isRestorableUrl(tab.url) && !isTransientTab(tab))
@@ -145,23 +161,26 @@ async function captureWindow(win) {
       if (isContainerStore(tab.cookieStoreId)) entry.cookieStoreId = tab.cookieStoreId;
 
       const meta = tab.groupId !== undefined && tab.groupId !== -1 ? groupMetaByFirefoxId.get(tab.groupId) : undefined;
-      if (meta) {
-        if (!groupKeyByFirefoxId.has(tab.groupId)) {
-          groupKeyByFirefoxId.set(tab.groupId, groups.length);
-          groups.push({ title: meta.title, color: meta.color, collapsed: meta.collapsed });
-        }
-        entry.groupKey = groupKeyByFirefoxId.get(tab.groupId);
-      }
+      if (meta) entry.groupKey = groupKey(tab.groupId, meta);
 
       return entry;
     });
 
-  if (groups.length > 1) {
-    const layout = await groupHierarchy.getLayout();
+  if (groups.length) {
+    for (const [id, folder] of layout.folders) {
+      if (folder.windowId === win.id) groupMetaByFirefoxId.set(id, folder);
+    }
     const parents = GroupTree.groupParents(layout.parents, groupMetaByFirefoxId);
     for (const [id, key] of groupKeyByFirefoxId) {
       let parent = parents.get(id);
-      while (parent !== undefined && !groupKeyByFirefoxId.has(parent)) parent = parents.get(parent);
+      while (parent !== undefined && !groupKeyByFirefoxId.has(parent)) {
+        const meta = groupMetaByFirefoxId.get(parent);
+        if (meta.folder) {
+          groupKey(parent, meta);
+          break;
+        }
+        parent = parents.get(parent);
+      }
       if (parent !== undefined) {
         groups[key].parentKey = groupKeyByFirefoxId.get(parent);
         const position = layout.positions.get(id);
@@ -173,43 +192,81 @@ async function captureWindow(win) {
   return { tabs, groups };
 }
 
-function restoreGroupParents(groups, matched) {
-  const links = GroupTree.savedGroupLinks(groups || [], matched);
-  if (links.length) return groupHierarchy.restore(links);
+async function restoreGroupParents(groups, matched) {
+  if (!groups?.length || !matched.size) return;
+  const { folders, parents } = await groupHierarchy.getLayout();
+  const restored = new Map(matched);
+  const newFolders = [];
+  for (const [key, child] of restored) {
+    const parentKey = groups[key]?.parentKey;
+    const meta = groups[parentKey];
+    if (!meta?.folder || restored.has(parentKey)) continue;
+    const current = folders.get(parents.get(child.id));
+    if (current?.windowId === child.windowId && current.title === meta.title) {
+      restored.set(parentKey, current);
+    } else {
+      const id = Symbol();
+      const folder = { title: meta.title, color: meta.color, collapsed: meta.collapsed, windowId: child.windowId };
+      restored.set(parentKey, { id, ...folder });
+      newFolders.push([id, folder]);
+    }
+  }
+  const links = GroupTree.savedGroupLinks(groups, restored);
+  if (links.length) await groupHierarchy.restore(links, newFolders);
+}
+
+async function windowGroups(windowId) {
+  const [native, { folders }] = await Promise.all([browser.tabGroups.query({ windowId }), groupHierarchy.getLayout()]);
+  return native.concat([...folders.values()].filter((folder) => folder.windowId === windowId));
+}
+
+async function updateGroupProperties(id, props) {
+  const { folders } = await groupHierarchy.getLayout();
+  if (folders.has(id)) return groupHierarchy.updateFolder(id, props);
+  return browser.tabGroups.update(id, props);
+}
+
+async function joinGroup(id, tabIds) {
+  const { folders } = await groupHierarchy.getLayout();
+  const folder = folders.get(id);
+  if (!folder) return browser.tabs.group({ tabIds, groupId: id });
+  const nativeId = await browser.tabs.group({ tabIds, createProperties: { windowId: folder.windowId } });
+  await groupHierarchy.materialize(id, nativeId);
+  await browser.tabGroups.update(nativeId, { title: folder.title, color: folder.color, collapsed: false });
+  return nativeId;
 }
 
 async function expandGroupBranch(groupId, groups) {
   const byId = new Map(groups.map((group) => [group.id, group]));
   const parents = GroupTree.groupParents(await groupHierarchy.get(), byId);
   for (let ancestor = groupId; ancestor !== undefined; ancestor = parents.get(ancestor)) {
-    if (byId.get(ancestor)?.collapsed) await browser.tabGroups.update(ancestor, { collapsed: false });
+    if (byId.get(ancestor)?.collapsed) await updateGroupProperties(ancestor, { collapsed: false });
   }
 }
 
 async function createSubgroup(parentId, tabIds) {
-  const parent = await browser.tabGroups.get(parentId);
+  const { folders } = await groupHierarchy.getLayout();
+  const parent = folders.get(parentId) ?? await browser.tabGroups.get(parentId);
   const { windowId } = parent;
-  const groups = await browser.tabGroups.query({ windowId });
+  const groups = await windowGroups(windowId);
   let newTab;
   if (!tabIds) {
     newTab = await browser.tabs.create({ windowId, active: false });
     tabIds = [newTab.id];
   }
-  const members = await browser.tabs.query({ windowId, groupId: parentId });
-  let placeholder;
-  if (members.length && members.every((tab) => tabIds.includes(tab.id))) {
-    // У нативной группы Firefox должна оставаться хотя бы одна вкладка.
-    placeholder = await browser.tabs.create({ windowId, active: false });
-  }
+  const members = parent.folder ? [] : await browser.tabs.query({ windowId, groupId: parentId });
+  const emptied = members.length > 0 && members.every((tab) => tabIds.includes(tab.id));
+  if (emptied) convertingGroups.add(parentId);
   let id;
   try {
-    if (placeholder) await browser.tabs.group({ tabIds: [placeholder.id], groupId: parentId });
     id = await browser.tabs.group({ tabIds, createProperties: { windowId } });
+    await groupHierarchy.createChild(id, parentId, emptied ? parent : null);
   } catch (err) {
-    if (placeholder) await browser.tabs.remove(placeholder.id).catch(() => {});
+    if (newTab && id === undefined) await browser.tabs.remove(newTab.id).catch(() => {});
     throw err;
+  } finally {
+    convertingGroups.delete(parentId);
   }
-  await groupHierarchy.set(id, parentId);
   await browser.tabGroups.update(id, { title: "Подгруппа", color: parent.color });
   await expandGroupBranch(parentId, groups);
   if (newTab) await browser.tabs.update(newTab.id, { active: true });
@@ -218,8 +275,9 @@ async function createSubgroup(parentId, tabIds) {
 
 async function setGroupParent(groupId, parentId, positions) {
   if (parentId === undefined) return groupHierarchy.set(groupId, undefined);
-  const group = await browser.tabGroups.get(groupId);
-  const groups = await browser.tabGroups.query({ windowId: group.windowId });
+  const { folders } = await groupHierarchy.getLayout();
+  const group = folders.get(groupId) ?? await browser.tabGroups.get(groupId);
+  const groups = await windowGroups(group.windowId);
   if (!groups.some((parent) => parent.id === parentId)) throw new Error("Родительская группа находится в другом окне");
   const [, , position] = positions.find(([id]) => id === groupId) || [];
   await groupHierarchy.set(groupId, parentId, position, positions);
@@ -227,8 +285,9 @@ async function setGroupParent(groupId, parentId, positions) {
 }
 
 async function promoteSubgroup(groupId) {
-  const group = await browser.tabGroups.get(groupId);
-  const groups = await browser.tabGroups.query({ windowId: group.windowId });
+  const { folders } = await groupHierarchy.getLayout();
+  const group = folders.get(groupId) ?? await browser.tabGroups.get(groupId);
+  const groups = await windowGroups(group.windowId);
   const parents = GroupTree.groupParents(await groupHierarchy.get(), new Set(groups.map((entry) => entry.id)));
   const parent = parents.get(groupId);
   if (parent !== undefined) await groupHierarchy.set(groupId, parents.get(parent));
@@ -579,9 +638,11 @@ if (browser.tabGroups) {
   for (const name of ["onCreated", "onUpdated", "onMoved"]) {
     if (browser.tabGroups[name]) browser.tabGroups[name].addListener(scheduleSave);
   }
-  browser.tabGroups.onRemoved?.addListener(({ id }) => {
+  browser.tabGroups.onRemoved?.addListener((group, info) => {
     scheduleSave();
-    groupHierarchy.remove(id).catch((err) => console.error("[sidebar-tabs] failed to remove group links", err));
+    if (convertingGroups.has(group.id)) return;
+    const folder = !info?.isWindowClosing && Number.isInteger(group.windowId) ? { ...group, folder: true } : null;
+    groupHierarchy.remove(group.id, folder).catch((err) => console.error("[sidebar-tabs] failed to remove group links", err));
   });
 }
 
@@ -1773,17 +1834,30 @@ function patchSettings(patch) {
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== "object") return undefined;
-  if (msg.type === "createSubgroup" && Number.isInteger(msg.groupId)) return createSubgroup(msg.groupId);
+  if (msg.type === "createSubgroup" && Number.isInteger(msg.groupId)) return changeGroup(() => createSubgroup(msg.groupId));
   if (msg.type === "subgroupFromTabs" && Array.isArray(msg.tabIds) && msg.tabIds.length > 1 && msg.tabIds.every(Number.isInteger)) {
-    return browser.tabs.get(msg.tabIds[0]).then((tab) => {
+    return changeGroup(async () => {
+      const tab = await browser.tabs.get(msg.tabIds[0]);
       if (!isGroupedTab(tab)) throw new Error("Вкладка больше не в группе");
       return createSubgroup(tab.groupId, msg.tabIds);
     });
   }
   if (msg.type === "setGroupParent" && Number.isInteger(msg.groupId) &&
-      (msg.parentId === undefined || Number.isInteger(msg.parentId))) return setGroupParent(msg.groupId, msg.parentId, msg.positions || []);
+      (msg.parentId === undefined || Number.isInteger(msg.parentId))) return changeGroup(() =>
+    setGroupParent(msg.groupId, msg.parentId, msg.positions || []));
   if (msg.type === "setSubgroupPositions" && Array.isArray(msg.positions)) return groupHierarchy.setPositions(msg.positions);
-  if (msg.type === "promoteSubgroup" && Number.isInteger(msg.groupId)) return promoteSubgroup(msg.groupId);
+  if (msg.type === "promoteSubgroup" && Number.isInteger(msg.groupId)) return changeGroup(() => promoteSubgroup(msg.groupId));
+  if (msg.type === "joinGroup" && Number.isInteger(msg.groupId) && Array.isArray(msg.tabIds) && msg.tabIds.every(Number.isInteger)) {
+    return changeGroup(() => joinGroup(msg.groupId, msg.tabIds));
+  }
+  if (msg.type === "updateGroupProperties" && Number.isInteger(msg.groupId)) {
+    return changeGroup(() => updateGroupProperties(msg.groupId, msg.props));
+  }
+  if (msg.type === "removeFolder" && Number.isInteger(msg.groupId)) {
+    return changeGroup(async () => {
+      if ((await groupHierarchy.getLayout()).folders.has(msg.groupId)) await groupHierarchy.remove(msg.groupId);
+    });
+  }
   if (msg.type === "patchSettings") return patchSettings(msg.patch);
   if (msg.type === "getVolumes") return Promise.resolve(Object.fromEntries(tabVolumes));
   if (msg.type === "setVolume" && Number.isInteger(msg.tabId)) return setTabVolume(msg.tabId, msg.volume);

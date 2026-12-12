@@ -1283,6 +1283,65 @@ scenario("перезапуск: подгруппы создаются через
     { selector: `${header(returnedLeaf)}[data-depth="1"]` }, (rows) => rows.length === 1);
 });
 
+scenario("перезапуск: родитель с подгруппой сохраняется без пустой вкладки", async () => {
+  await cmd("soloWindow");
+  const windowId = await cmd("uiOpen");
+  panelOpened = true;
+  const urls = ["a", "b"].map((id) => page("blank", "folderOnly=" + id));
+  const a = await cmd("open", { url: urls[0], windowId, active: false });
+  const b = await cmd("open", { url: urls[1], windowId, active: false });
+  const root = await cmd("groupTabs", { tabIds: [a, b], title: "Только подгруппы", color: "red" });
+  const inWindow = async () => (await cmd("tabsAll")).filter((tab) => tab.windowId === windowId).map((tab) => tab.id).sort();
+  const before = await inWindow();
+  await waitCmd("обе вкладки видны", "uiQuery",
+    { selector: `[data-key="t${a}"], [data-key="t${b}"]` }, (rows) => rows.length === 2);
+  await cmd("uiDrag", { from: `[data-key="t${b}"]`, to: `[data-key="t${a}"]`, position: 0.5 });
+  const child = await waitCmd("подгруппа создана без собственных вкладок у родителя", "uiQuery",
+    { selector: `[data-gid="${root}"] + .group[data-depth="1"]` }, (rows) => rows.length === 1);
+  await cmd("uiRenameGroup", { groupId: Number(child[0].data.gid), title: "Вложенные вкладки" });
+  check((await inWindow()).join() === before.join(), "в Firefox не добавилась лишняя вкладка", await inWindow());
+  const rootSelector = `[data-gid="${root}"]`;
+  await cmd("uiClick", { selector: rootSelector, detail: 1 });
+  await waitCmd("родитель без вкладок сворачивается", "uiQuery",
+    { selector: rootSelector + ".collapsed" }, (rows) => rows.length === 1);
+  await cmd("uiClick", { selector: rootSelector, detail: 1 });
+  await waitCmd("снимок сохраняет папку и обе вкладки в подгруппе", "storage", { key: "lastSession" }, (session) =>
+    session?.windows.some((win) => {
+      const parent = win.groups.findIndex((group) => group.title === "Только подгруппы" && group.folder && !group.collapsed);
+      return parent >= 0 && win.tabs.filter((tab) => urls.includes(tab.url)).length === 2 &&
+        !win.tabs.some((tab) => tab.groupKey === parent) &&
+        win.groups.some((group) => group.title === "Вложенные вкладки" && group.parentKey === parent);
+    }));
+
+  await restartFirefox("close");
+  const tabs = await waitCmd("вкладки подгруппы восстановились", "tabsAll", {}, (rows) =>
+    rows.filter((tab) => urls.includes(tab.url) && tab.groupId > -1).length === 2, 25000);
+  const nested = tabs.find((tab) => urls.includes(tab.url));
+  await cmd("uiOpen", { windowId: nested.windowId });
+  panelOpened = true;
+  const link = await waitCmd("родитель восстановлен над подгруппой", "uiQuery",
+    { selector: `.group[data-depth="0"]:has(+ [data-gid="${nested.groupId}"][data-depth="1"])` },
+    (rows) => rows.length === 1 && rows[0].text.includes("Только подгруппы"));
+  const folderId = link[0].data.gid;
+  await cmd("uiContext", { selector: `[data-gid="${folderId}"]` });
+  await cmd("uiMenuClick", { label: "Новая вкладка в группе" });
+  await cmd("uiActivate");
+  const materialized = await waitCmd("папка снова стала группой с вкладкой", "uiQuery",
+    { selector: `.group[data-depth="0"]:has(+ [data-gid="${nested.groupId}"], + .tab + [data-gid="${nested.groupId}"])` },
+    (rows) => rows.length === 1 && rows[0].data.gid !== folderId && rows[0].text.includes("Только подгруппы"));
+  const nativeParentId = Number(materialized[0].data.gid);
+  await waitCmd("подгруппа осталась в родителе после добавления вкладки", "groupLinks", {}, (links) =>
+    links.some(([id, parent]) => id === nested.groupId && parent === nativeParentId));
+  const direct = (await cmd("tabsAll")).find((tab) => tab.groupId === nativeParentId);
+  check(direct, "новая вкладка создана в родителе", direct);
+  await cmd("close", { tabId: direct.id });
+  await waitCmd("родитель снова хранится как папка без вкладок", "storage", { key: "lastSession" }, (session) =>
+    session?.windows.some((win) => win.groups.some((group) => group.title === "Только подгруппы" && group.folder)));
+  await waitCmd("закрытие последней собственной вкладки сохраняет родителя", "uiQuery",
+    { selector: `[data-gid="${nativeParentId}"] + [data-gid="${nested.groupId}"][data-depth="1"]` },
+    (rows) => rows.length === 1);
+});
+
 scenario("перетаскивание: вкладки создают подгруппу, группа переносится вместе с потомками", async () => {
   await cmd("soloWindow");
   const windowId = await cmd("uiOpen");

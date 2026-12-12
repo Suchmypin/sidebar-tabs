@@ -285,7 +285,7 @@
         : savedSession;
       const openWindows = initialWindow ? [initialWindow, ...otherWindows] : otherWindows;
       const plans = planRestore(session, openWindows, initialWindow, { allowUnmatchedPinned: startOnBlank });
-      const needsExistingLinks = startOnBlank && session.windows.some((win) => win.groups?.some((group) => group?.parentKey !== undefined));
+      const needsExistingLinks = session.windows.some((win) => win.groups?.some((group) => group?.parentKey !== undefined));
       const openTabsById = needsExistingLinks
         ? new Map(openWindows.flatMap((win) => (win.tabs || []).map((tab) => [tab.id, { ...tab, windowId: win.id }])))
         : new Map();

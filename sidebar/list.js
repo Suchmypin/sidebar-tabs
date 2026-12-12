@@ -603,9 +603,17 @@ async function newTabInGroup(gid, props = {}) {
   const members = tabsOfGroup(gid);
   const last = members[members.length - 1];
   const tab = await newTab(last ? { ...props, index: last.index + 1 } : props);
-  await browser.tabs.group({ tabIds: [tab.id], groupId: gid });
+  const joined = await joinTabGroup(gid, [tab.id]);
   // В свёрнутой группе новая активная вкладка была бы не видна.
-  if (state.groups.get(gid)?.collapsed) await browser.tabGroups.update(gid, { collapsed: false });
+  if (joined === gid && state.groups.get(gid)?.collapsed) await updateTabGroup(gid, { collapsed: false });
+}
+
+function joinTabGroup(gid, tabIds) {
+  return browser.runtime.sendMessage({ type: "joinGroup", groupId: gid, tabIds });
+}
+
+function updateTabGroup(gid, props) {
+  return browser.runtime.sendMessage({ type: "updateGroupProperties", groupId: gid, props });
 }
 
 async function newSubgroup(gid) {
@@ -621,7 +629,7 @@ function toggleCollapsed(gid) {
   const collapsed = !g.collapsed;
   g.collapsed = collapsed;
   scheduleRender();
-  run(browser.tabGroups.update(gid, { collapsed }));
+  run(updateTabGroup(gid, { collapsed }));
 }
 
 function startRename(gid) {
@@ -648,7 +656,7 @@ function startRename(gid) {
     input.remove();
     titleEl.hidden = false;
     el.draggable = true;
-    if (commit) run(browser.tabGroups.update(gid, { title: input.value.trim() }));
+    if (commit) run(updateTabGroup(gid, { title: input.value.trim() }));
   };
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") finish(true);

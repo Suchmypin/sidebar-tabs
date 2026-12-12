@@ -349,7 +349,7 @@ function updateHoverExpand(target, kind) {
   if (wanted !== null) {
     expandTimer = setTimeout(() => {
       expandGid = null;
-      run(browser.tabGroups.update(wanted, { collapsed: false }));
+      run(updateTabGroup(wanted, { collapsed: false }));
     }, EXPAND_DELAY_MS);
   }
 }
@@ -479,6 +479,7 @@ async function executeDrop(ids, target, createSubgroups = true) {
   if (!plan) return;
   const order = planMixedTabOrder(plan, target, state.tabs, state.groupParents, state.groupPositions);
   let newSubgroupId;
+  let joinedGroupId;
 
   try {
     // Вкладки, перетащенные из панели другого окна, сначала переносим сюда.
@@ -487,7 +488,7 @@ async function executeDrop(ids, target, createSubgroups = true) {
 
     if (hasGroups && plan.group) {
       if (plan.group.type === "join") {
-        await browser.tabs.group({ tabIds: plan.ids, groupId: plan.group.groupId });
+        joinedGroupId = await joinTabGroup(plan.group.groupId, plan.ids);
       } else if (plan.group.type === "new") {
         state.renameGroupId = await browser.tabs.group({ tabIds: [plan.group.withTabId, ...plan.ids] });
       } else if (plan.group.type === "subgroup") {
@@ -510,7 +511,9 @@ async function executeDrop(ids, target, createSubgroups = true) {
       if (index !== null) await browser.tabs.move(plan.ids, { index });
     }
     if (order.changes.length) {
-      const positions = order.changes.map(([groupId, parentId, position]) => [groupId ?? newSubgroupId, parentId, position]);
+      const positions = order.changes.map(([groupId, parentId, position]) => [
+        groupId ?? newSubgroupId, parentId === plan.group?.groupId ? joinedGroupId ?? parentId : parentId, position,
+      ]);
       await browser.runtime.sendMessage({ type: "setSubgroupPositions", positions });
     }
   } catch (err) {
@@ -537,25 +540,37 @@ async function executeGroupDrop(gid, target) {
       return;
     }
     if (typeof browser.tabGroups.move !== "function") return;
-    const fresh = await browser.tabs.query({ windowId: state.windowId });
-    const index = computeMoveIndex(fresh, plan.memberIds, plan.anchor || { end: true });
-    if (index === null) return;
-    await browser.tabGroups.move(gid, foreign ? { windowId: state.windowId, index } : { index });
-
-    // index здесь — итоговая позиция первой вкладки группы. Если браузер
-    // трактует его иначе (до изъятия группы), поправляем одним повтором.
-    if (index !== -1) {
-      const after = await browser.tabs.query({ windowId: state.windowId });
-      const first = after.filter((t) => t.groupId === gid).sort((a, b) => a.index - b.index)[0];
-      if (first && first.index !== index) {
-        await browser.tabGroups.move(gid, { index: index + (index - first.index) });
+    const anchor = plan.anchor || { end: true };
+    if (state.groups.get(gid)?.folder) {
+      const byGroup = new Map();
+      for (const id of plan.memberIds) {
+        const groupId = state.tabs.get(id).groupId;
+        if (!byGroup.has(groupId)) byGroup.set(groupId, []);
+        byGroup.get(groupId).push(id);
       }
+      const groups = [...byGroup];
+      if (anchor.side === "after") groups.reverse();
+      for (const [id, members] of groups) await moveNativeGroup(id, members, anchor);
+    } else {
+      await moveNativeGroup(gid, plan.memberIds, anchor, foreign);
     }
     await browser.runtime.sendMessage(moveParent);
   } catch (err) {
     report(err);
   }
   scheduleResync();
+}
+
+async function moveNativeGroup(gid, members, anchor, foreign = false) {
+  const fresh = await browser.tabs.query({ windowId: state.windowId });
+  const index = computeMoveIndex(fresh, members, anchor);
+  if (index === null) return;
+  await browser.tabGroups.move(gid, foreign ? { windowId: state.windowId, index } : { index });
+  if (index === -1) return;
+  // Firefox может отсчитать индекс до изъятия группы.
+  const after = await browser.tabs.query({ windowId: state.windowId, groupId: gid });
+  const first = after.sort((a, b) => a.index - b.index)[0];
+  if (first && first.index !== index) await browser.tabGroups.move(gid, { index: index + (index - first.index) });
 }
 
 async function detachToWindow(ids) {
@@ -806,11 +821,12 @@ function tabMenu(id) {
 function groupMenu(gid) {
   const g = state.groups.get(gid);
   if (!g) return [];
-  const ids = () => tabsOfGroup(gid).map((t) => t.id);
+  const members = () => g.folder ? groupBranchMembers(state.tabs, gid, state.groupParents) : tabsOfGroup(gid);
+  const ids = () => members().map((t) => t.id);
   return [
     { label: "Переименовать", action: () => startRename(gid) },
-    { swatches: true, current: groupColor(g), pick: (color) => run(browser.tabGroups.update(gid, { color })) },
-    { label: g.collapsed ? "Развернуть" : "Свернуть", action: () => browser.tabGroups.update(gid, { collapsed: !g.collapsed }) },
+    { swatches: true, current: groupColor(g), pick: (color) => run(updateTabGroup(gid, { color })) },
+    { label: g.collapsed ? "Развернуть" : "Свернуть", action: () => updateTabGroup(gid, { collapsed: !g.collapsed }) },
     { label: "Новая вкладка в группе", action: () => newTabInGroup(gid) },
     { label: "Создать подгруппу", action: () => newSubgroup(gid) },
     ...(state.groups.has(state.groupParents.get(gid))
@@ -820,11 +836,12 @@ function groupMenu(gid) {
       ? [{ label: "Новая вкладка в группе в контейнере", submenu: () => containerItems((store) => newTabInGroup(gid, { cookieStoreId: store })) }]
       : []),
     {
-      label: `Выгрузить из памяти (${discardableIds(tabsOfGroup(gid)).length})`,
-      action: () => browser.tabs.discard(discardableIds(tabsOfGroup(gid))),
+      label: `Выгрузить из памяти (${discardableIds(members()).length})`,
+      action: () => browser.tabs.discard(discardableIds(members())),
     },
     "-",
-    { label: "Разгруппировать", action: () => browser.tabs.ungroup(ids()) },
+    { label: "Разгруппировать", action: () => g.folder
+      ? browser.runtime.sendMessage({ type: "removeFolder", groupId: gid }) : browser.tabs.ungroup(ids()) },
     { label: "Закрыть группу", danger: true, action: () => browser.tabs.remove(ids()) },
   ];
 }
