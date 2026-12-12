@@ -456,6 +456,93 @@ function closeWorld(tabs) {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+test("закрыли последнюю обычную вкладку — новая пустая вкладка вместо перехода на закреплённую", async () => {
+  const { browser } = closeWorld([
+    { id: 1, pinned: true, url: "https://p.ru/", status: "complete" },
+    { id: 2, active: true, url: "https://a.ru/", status: "complete" },
+  ]);
+  const bg = loadBackground(browser);
+  await bg.settingsReady;
+  bg.noteActiveTab({ id: 2, windowId: 1, active: true, groupId: -1 });
+  await browser.tabs.onActivated.emit({ tabId: 1, windowId: 1 });
+  await browser.tabs.onRemoved.emit(2, { windowId: 1, isWindowClosing: false });
+  await flush();
+  assert.equal(browser.__calls.tabsCreate.length, 1);
+  assert.equal(browser.__calls.tabsCreate[0].active, true);
+  bg._resetState();
+});
+
+test("закрыли последнюю обычную вкладку в фоне — новая вкладка создаётся, фокус остаётся на закреплённой", async () => {
+  const { browser } = closeWorld([
+    { id: 1, pinned: true, active: true, url: "https://p.ru/", status: "complete" },
+    { id: 2, url: "https://a.ru/", status: "complete" },
+  ]);
+  const bg = loadBackground(browser);
+  await bg.settingsReady;
+  bg.noteActiveTab({ id: 1, windowId: 1, active: true, groupId: -1 });
+  await browser.tabs.onRemoved.emit(2, { windowId: 1, isWindowClosing: false });
+  await flush();
+  assert.equal(browser.__calls.tabsCreate.length, 1);
+  assert.equal(browser.__calls.tabsCreate[0].active, false);
+  bg._resetState();
+});
+
+test("закрыли несколько вкладок сразу — создаётся одна новая, а не несколько", async () => {
+  const { browser, world } = closeWorld([
+    { id: 1, pinned: true, url: "https://p.ru/", status: "complete" },
+    { id: 2, active: true, url: "https://a.ru/", status: "complete" },
+    { id: 3, url: "https://b.ru/", status: "complete" },
+  ]);
+  const bg = loadBackground(browser);
+  await bg.settingsReady;
+  world.tabs.delete(2);
+  world.tabs.delete(3);
+  await Promise.all([
+    browser.tabs.onRemoved.emit(2, { windowId: 1, isWindowClosing: false }),
+    browser.tabs.onRemoved.emit(3, { windowId: 1, isWindowClosing: false }),
+  ]);
+  await flush();
+  await flush();
+  assert.equal(browser.__calls.tabsCreate.length, 1);
+  bg._resetState();
+});
+
+test("закрыли последнюю вкладку группы рядом с закреплённой — новая вкладка одна", async () => {
+  const { browser, world } = closeWorld([
+    { id: 1, pinned: true, url: "https://p.ru/", status: "complete" },
+    { id: 2, active: true, groupId: 7, url: "https://a.ru/", status: "complete" },
+  ]);
+  const bg = loadBackground(browser);
+  await bg.settingsReady;
+  bg.noteActiveTab({ id: 2, windowId: 1, active: true, groupId: 7 });
+  world.tabs.delete(2);
+  await browser.tabs.onRemoved.emit(2, { windowId: 1, isWindowClosing: false });
+  await flush();
+  await flush();
+  assert.equal(browser.__calls.tabsCreate.length, 1);
+  bg._resetState();
+});
+
+test("новая вкладка не создаётся: есть другие обычные, нет закреплённых, окно закрывается, идёт восстановление", async () => {
+  const check = async (tabs, removeInfo, prepare) => {
+    const { browser } = closeWorld(tabs);
+    const bg = loadBackground(browser);
+    await bg.settingsReady;
+    if (prepare) prepare(bg);
+    await browser.tabs.onRemoved.emit(99, { windowId: 1, isWindowClosing: false, ...removeInfo });
+    await flush();
+    assert.equal(browser.__calls.tabsCreate.length, 0);
+    bg._resetState();
+  };
+  const pin = { id: 1, pinned: true, url: "https://p.ru/", status: "complete" };
+  await check([pin, { id: 2, url: "https://a.ru/", status: "complete" }]);
+  await check([pin, { id: 2, groupId: 7, url: "https://a.ru/", status: "complete" }]);
+  await check([{ id: 2, url: "https://a.ru/", status: "complete" }]);
+  await check([]);
+  await check([pin], { isWindowClosing: true });
+  await check([pin], {}, (bg) => bg._setStartupPending(true));
+});
+
 test("закрыли активную вкладку в группе — переход на пустую вкладку вне групп", async () => {
   const { browser } = closeWorld([
     { id: 1, active: true, groupId: 7, url: "https://a.ru/", status: "complete" },

@@ -530,6 +530,85 @@ if (browser.commands && typeof browser.commands.openShortcutSettings === "functi
   $openShortcuts.addEventListener("click", () => browser.commands.openShortcutSettings().catch(report));
 }
 
+// ---------------------------------------------------------------- резервные копии
+
+const BACKUP_REASONS = {
+  current: "Текущая сессия",
+  startup: "При запуске браузера",
+  shrink: "Вкладок стало намного меньше",
+  timed: "По расписанию",
+};
+
+function formatBackupTime(ms) {
+  return ms ? new Date(ms).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "неизвестно когда";
+}
+
+function plural(n, one, few, many) {
+  const a = n % 100;
+  const b = n % 10;
+  if (a >= 11 && a <= 14) return many;
+  return b === 1 ? one : b >= 2 && b <= 4 ? few : many;
+}
+
+function describeBackup(b) {
+  let text = `${b.tabs} ${plural(b.tabs, "вкладка", "вкладки", "вкладок")}`;
+  if (b.windows > 1) text += `, ${b.windows} ${plural(b.windows, "окно", "окна", "окон")}`;
+  if (b.groups) text += `, ${b.groups} ${plural(b.groups, "группа", "группы", "групп")}`;
+  return text;
+}
+
+function restoreSummary(r) {
+  if (r.error) return "Восстановление прервано: часть вкладок могла не вернуться.";
+  if (r.failed.length) return `Не удалось вернуть вкладок: ${r.failed.length} из ${r.total}. Firefox не разрешает расширениям открывать такие адреса.`;
+  return "";
+}
+
+async function renderBackups() {
+  const box = document.getElementById("backups");
+  const { backups, report: last } = await browser.runtime.sendMessage({ type: "listBackups" });
+  const note = document.getElementById("backups-report");
+  note.textContent = last ? restoreSummary(last) : "";
+  note.hidden = !note.textContent;
+  box.replaceChildren(
+    ...backups.map((b) => {
+      const row = document.createElement("div");
+      row.className = "backup";
+      row.dataset.key = b.key;
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = describeBackup(b);
+      const sub = document.createElement("small");
+      sub.textContent = `${BACKUP_REASONS[b.reason] || b.reason} · ${formatBackupTime(b.savedAt)}`;
+      info.append(title, sub);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn ghost";
+      button.textContent = "Вернуть";
+      button.addEventListener("click", () => restoreBackupClick(b.key, button));
+      row.append(info, button);
+      return row;
+    })
+  );
+  if (!backups.length) box.textContent = "Копий пока нет.";
+}
+
+async function restoreBackupClick(key, button) {
+  const status = document.getElementById("backups-status");
+  button.disabled = true;
+  try {
+    const r = await browser.runtime.sendMessage({ type: "restoreBackup", key });
+    const opened = r.restored;
+    const summary = restoreSummary(r);
+    status.textContent = summary || (r.total === 0 ? "Копия пуста." : `Готово: ${opened} из ${r.total} вкладок на месте.`);
+    await renderBackups();
+  } catch (err) {
+    status.textContent = "Не получилось: " + err.message;
+    report(err);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // ---------------------------------------------------------------- старт
 
 async function checkContainers() {
@@ -556,7 +635,7 @@ async function checkContainers() {
     renderColors();
     renderToggles();
     renderRules();
-    await Promise.all([renderShortcuts(), checkContainers(), renderPlugins()]);
+    await Promise.all([renderShortcuts(), checkContainers(), renderPlugins(), renderBackups()]);
   } catch (err) {
     report(err);
   }

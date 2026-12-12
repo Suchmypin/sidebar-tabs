@@ -35,8 +35,7 @@ test("старт: резервная копия читается до любой
   assert.equal(browser.__storageData.lastSession.windows[0].tabs[0].url, "about:newtab");
 
   await bg.checkAndRestoreOnStartup();
-  assert.equal(browser.__calls.tabsUpdate.length, 1);
-  assert.equal(browser.__calls.tabsUpdate[0][1].url, "https://a.com");
+  assert.equal(browser.__calls.tabsCreate[0].url, "https://a.com");
 });
 
 test("runSave: записи идут по одной, последним на диске оказывается самый свежий снимок", async () => {
