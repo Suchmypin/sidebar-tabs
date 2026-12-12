@@ -249,6 +249,7 @@ const FAVICONS_MAX = 500;
 // data:-иконки иногда бывают огромными SVG — такие не кэшируем, чтобы
 // кэш оставался маленьким и дешёвым для чтения при открытии панели.
 const FAVICON_MAX_LENGTH = 16 * 1024;
+const FAVICON_SHRINK_PX = 32;
 // Запись троттлится (не дебаунсится): таймер ставится на первое изменение и
 // не сбрасывается последующими — голодания при непрерывной навигации нет.
 const FAVICONS_SAVE_MS = 2000;
@@ -291,11 +292,38 @@ function trimFavicons() {
   while (favicons.size > FAVICONS_MAX) favicons.delete(favicons.keys().next().value);
 }
 
+// Сайты отдают значки и по 256×256 (у Gmail это 37 КБ в data:-адресе). В кэш
+// такие идут уменьшенными: панели хватает 32 px и на экране с высокой плотностью.
+function shrinkIcon(icon) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      if (!img.naturalWidth) return reject(new Error("no size"));
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = FAVICON_SHRINK_PX;
+      canvas.getContext("2d").drawImage(img, 0, 0, FAVICON_SHRINK_PX, FAVICON_SHRINK_PX);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.onerror = reject;
+    img.src = icon;
+  });
+}
+
 function rememberFavicon(tab, icon) {
   // Приватные окна не оставляют следов на диске — и в кэше иконок тоже.
   if (!tab || tab.incognito) return;
   const host = faviconHost(tab.url);
-  if (!host || !isCacheableIcon(icon) || favicons.get(host) === icon) return;
+  if (!host) return;
+  if (typeof icon === "string" && icon.length > FAVICON_MAX_LENGTH && icon.startsWith("data:image/")) {
+    // Не вышло уменьшить — вкладка просто останется без значка в кэше.
+    shrinkIcon(icon).then((small) => storeFavicon(host, small), () => {});
+    return;
+  }
+  storeFavicon(host, icon);
+}
+
+function storeFavicon(host, icon) {
+  if (!isCacheableIcon(icon) || favicons.get(host) === icon) return;
 
   // Map хранит порядок вставки: переставляем в конец, вытесняем самые старые.
   favicons.delete(host);

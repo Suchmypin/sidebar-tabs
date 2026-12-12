@@ -215,7 +215,7 @@ function makeClosedRow(row, now) {
   el.className = "ctab " + row.kind;
   el.dataset.sid = row.sessionId;
   const icon = makeIcon();
-  setIcon(icon, row.favIconUrl || iconFor({ url: row.url }, state.favicons));
+  setIcon(icon, iconFor(row, state.favicons));
   const title = document.createElement("span");
   title.className = "title";
   title.textContent = row.title || "Без названия";

@@ -87,11 +87,14 @@ function parseUrl(url) {
 }
 
 function iconFor(tab, cache) {
-  if (tab.favIconUrl) return tab.favIconUrl;
-  if (!cache || cache.size === 0 || !tab.url) return "";
-  const u = parseUrl(tab.url);
-  if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return "";
-  return cache.get(u.hostname) || "";
+  const own = tab.favIconUrl || "";
+  if (own && !own.startsWith("chrome:")) return own;
+  const u = tab.url ? parseUrl(tab.url) : null;
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return own;
+  // chrome:-значок у сайта — это значок страницы ошибки Firefox (ⓘ или ⚠):
+  // страница не загрузилась, например сеть ещё не поднялась при запуске.
+  // Вкладку всё равно узнаём по значку сайта.
+  return (cache && cache.get(u.hostname)) || "";
 }
 
 // Решает, что означает бросок перетаскиваемых вкладок. Порядок в панели и

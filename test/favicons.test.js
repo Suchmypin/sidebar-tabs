@@ -124,6 +124,43 @@ test("favicons: при запуске кэш наполняется иконка
   assert.deepEqual(Object.fromEntries(bg._getFavicons()), { "a.com": "https://a.com/i.png" });
 });
 
+test("favicons: большой data:-значок попадает в кэш уменьшенным", async (t) => {
+  const { bg } = await load(t);
+  const drawn = [];
+  global.Image = class {
+    naturalWidth = 256;
+    set src(value) {
+      this.onload();
+    }
+  };
+  global.document = {
+    createElement: () => ({
+      getContext: () => ({ drawImage: (img, x, y, w, h) => drawn.push([w, h]) }),
+      toDataURL: () => "data:image/png;base64,SMALL",
+    }),
+  };
+  t.after(() => {
+    delete global.Image;
+    delete global.document;
+  });
+
+  bg.rememberFavicon(page("https://mail.google.com/mail"), "data:image/png;base64," + "A".repeat(bg.FAVICON_MAX_LENGTH));
+  await flush();
+  assert.equal(bg._getFavicons().get("mail.google.com"), "data:image/png;base64,SMALL");
+  assert.deepEqual(drawn, [[32, 32]]);
+});
+
+test("iconFor: значок страницы ошибки Firefox не заменяет значок сайта", () => {
+  const cache = new Map([["vk.ru", "data:image/png;base64,VK"]]);
+  const info = "chrome://global/skin/icons/info.svg";
+  assert.equal(iconFor({ url: "https://vk.ru/feed", favIconUrl: info }, cache), "data:image/png;base64,VK");
+  assert.equal(iconFor({ url: "https://vk.ru/feed", favIconUrl: "chrome://global/skin/icons/warning.svg" }, cache), "data:image/png;base64,VK");
+  assert.equal(iconFor({ url: "https://new.example/", favIconUrl: info }, cache), "", "сайта нет в кэше — заглушка панели");
+  assert.equal(iconFor({ url: "https://new.example/", favIconUrl: info }), "");
+  const addons = "chrome://mozapps/skin/extensions/extension.svg";
+  assert.equal(iconFor({ url: "about:addons", favIconUrl: addons }, cache), addons, "у служебной страницы значок свой");
+});
+
 test("iconFor: своя иконка вкладки важнее кэша, кэш — по hostname, иначе пусто", () => {
   const cache = new Map([["a.com", "https://a.com/cached.png"]]);
   assert.equal(iconFor({ url: "https://a.com/x", favIconUrl: "https://a.com/own.png" }, cache), "https://a.com/own.png");
