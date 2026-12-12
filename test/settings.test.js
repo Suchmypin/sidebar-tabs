@@ -235,3 +235,42 @@ test("фон панели: стиль слоя — размытие с запа�
   assert.equal(custom.backgroundPosition, "20% 80%");
 });
 
+
+test("фоновая запись последовательно объединяет изменения полей и переживает ошибку", async (t) => {
+  const { createMockBrowser, loadBackground } = require("./mock-browser.js");
+  const browser = createMockBrowser({
+    initialStorage: { settings: { closedCount: 15, colors: { bg: "#202326" } } },
+  });
+  const background = loadBackground(browser);
+  t.after(() => background._resetState());
+  const write = (patch) => browser.runtime.onMessage.handlers.map(
+    (listener) => listener({ type: "patchSettings", patch }, {})
+  ).find((result) => result !== undefined);
+
+  await Promise.all([
+    write({ closedOpen: true, colors: { fg: "#eeeeee" }, background: { opacity: 70 } }),
+    write({ duplicates: false, colors: { accent: "#336699" }, background: { zoom: 150 } }),
+    write({ duplicates: true }),
+  ]);
+  let stored = browser.__storageData.settings;
+  assert.equal(stored.closedOpen, true);
+  assert.equal(stored.closedCount, 15);
+  assert.equal(stored.duplicates, true);
+  assert.deepEqual(stored.colors, { bg: "#202326", fg: "#eeeeee", accent: "#336699" });
+  assert.equal(stored.background.opacity, 70);
+  assert.equal(stored.background.zoom, 150);
+
+  let fail = true;
+  browser.__storageSetImpl = async () => {
+    if (fail) {
+      fail = false;
+      throw new Error("storage недоступен");
+    }
+  };
+  await assert.rejects(write({ background: { blur: 20 } }), /storage недоступен/);
+  assert.equal(browser.__storageData.settings.background.blur, 0);
+  await write({ background: { blur: 20 } });
+  stored = browser.__storageData.settings;
+  assert.equal(stored.background.blur, 20);
+  assert.equal(stored.background.zoom, 150);
+});

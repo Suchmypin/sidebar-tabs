@@ -145,6 +145,21 @@
     };
   }
 
+  function mergeSettingsPatch(base, patch) {
+    const merged = { ...base };
+    for (const [key, value] of Object.entries(patch)) {
+      if (!Object.hasOwn(DEFAULTS, key)) continue;
+      if (key === "colors" || key === "background") {
+        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+        const fields = Object.keys(DEFAULTS[key]).filter((field) => Object.hasOwn(value, field));
+        merged[key] = { ...base[key], ...Object.fromEntries(fields.map((field) => [field, value[field]])) };
+      } else {
+        merged[key] = value;
+      }
+    }
+    return merged;
+  }
+
   // ---------------------------------------------------------------- автогруппировка
   //
   // Правило: адрес → название группы. Адрес пишется так, как его видно
@@ -383,6 +398,7 @@
     hexColor,
     DEFAULTS,
     normalizeSettings,
+    mergeSettingsPatch,
     normalizeRule,
     compilePattern,
     cachedPattern,

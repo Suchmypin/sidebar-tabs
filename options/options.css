@@ -81,6 +81,17 @@ h1 {
   transform: translate(-50%, 0);
 }
 
+.saved:has(button:not([hidden])) {
+  display: flex;
+  align-items: center;
+  gap: var(--unit-8);
+  pointer-events: auto;
+}
+
+.saved button[hidden] {
+  display: none;
+}
+
 /* ---------- карточки ---------- */
 
 .card {

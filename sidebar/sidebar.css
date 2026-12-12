@@ -65,6 +65,22 @@ button:not(:disabled),
 
 /* ---------- панель сверху ---------- */
 
+#settings-error:not([hidden]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--unit-4);
+  padding: var(--unit-4) var(--unit-8);
+  background: var(--danger-wash);
+  font-size: var(--type-small);
+}
+
+#settings-error button {
+  padding: var(--unit-4);
+  border-radius: var(--radius-control);
+  color: var(--accent);
+}
+
 #toolbar {
   flex: none;
   container-type: inline-size;
