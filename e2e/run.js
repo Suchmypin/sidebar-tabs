@@ -1231,7 +1231,7 @@ scenario("перезапуск: подгруппы создаются через
 
   const savedTree = (session) => session?.windows.some((win) => titles.every((title, depth) => {
     const group = win.groups.find((entry) => entry.title === title);
-    return group && (depth !== 2 || group.parentPosition === 0) &&
+    return group && (depth !== 2 || Math.floor(group.parentPosition) === 0) &&
       (depth === 0 ? group.parentKey === undefined : win.groups[group.parentKey]?.title === titles[depth - 1]);
   }));
   await waitCmd("дерево записано в снимок", "storage", { key: "lastSession" }, (session) =>
@@ -1286,6 +1286,8 @@ scenario("перетаскивание: вкладки создают подгр
     cmd("open", { url: page("blank", "dragTree=" + id), windowId, active: false })));
   const parent = await cmd("groupTabs", { tabIds: [first, second, left, right], title: "Родитель" });
   const target = await cmd("groupTabs", { tabIds: [outside], title: "Цель" });
+  const peerTab = await cmd("open", { url: page("blank", "dragTree=f"), windowId, active: false });
+  const peer = await cmd("groupTabs", { tabIds: [peerTab], title: "Соседняя подгруппа" });
   const tab = (id) => `[data-key="t${id}"]`;
   const group = (id) => `[data-gid="${id}"]`;
   const visible = (selector) => waitCmd("строка отрисована", "uiQuery", { selector }, (rows) => rows.length === 1);
@@ -1302,6 +1304,21 @@ scenario("перетаскивание: вкладки создают подгр
   const [before, after] = (await cmd("tabsAll")).filter((entry) => entry.groupId === parent).sort((a, b) => a.index - b.index);
   check((await drag(group(child), tab(after.id), 0.1)).includes("drop-before"), "линия между вкладками видна", null);
   await visible(`${tab(before.id)} + ${group(child)} + ${tab(first)} + ${tab(second)} + ${tab(after.id)}, ${tab(before.id)} + ${group(child)} + ${tab(second)} + ${tab(first)} + ${tab(after.id)}`);
+  const treeOrder = (keys) => waitCmd("вкладки и подгруппа заняли нужный порядок", "uiQuery",
+    { selector: `${tab(before.id)}, ${tab(after.id)}, ${group(child)}` },
+    (rows) => rows.map((row) => row.data.key).join() === keys.join());
+  await drag(tab(after.id), group(child), 0.1);
+  await treeOrder([`t${before.id}`, `t${after.id}`, `g${child}`]);
+  await drag(tab(before.id), group(child), 0.9);
+  await treeOrder([`t${after.id}`, `g${child}`, `t${before.id}`]);
+  await visible(group(peer));
+  await drag(group(peer), group(child), 0.1);
+  const siblings = (firstGroup, secondGroup) => waitCmd("соседние подгруппы поменялись местами внутри промежутка", "uiQuery",
+    { selector: `${tab(after.id)}, ${group(child)}, ${group(peer)}, ${tab(before.id)}` },
+    (rows) => rows.map((row) => row.data.key).join() === [`t${after.id}`, `g${firstGroup}`, `g${secondGroup}`, `t${before.id}`].join());
+  await siblings(peer, child);
+  await drag(group(peer), group(child), 0.9);
+  await siblings(child, peer);
 
   await visible(group(target));
   check((await drag(group(parent), group(target))).includes("drop-onto"), "показано вложение группы", null);

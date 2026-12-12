@@ -20,7 +20,60 @@ function isGrouped(tab) {
 
 const LayoutGroupTree = typeof module !== "undefined" && module.exports ? require("../shared/group-tree.js") : SidebarGroupTree;
 
-// Позиция подгруппы — число вкладок родителя перед ней.
+// Целая часть позиции — число вкладок перед подгруппой. Дробная
+// задаёт порядок подгрупп, попавших в один промежуток.
+function mixedGroupOrder(tabIds, groupIds, positions) {
+  const children = groupIds.map((id) => {
+    const position = positions.get(id) ?? tabIds.length;
+    return { kind: "group", id, slot: Math.min(Math.floor(position), tabIds.length), fraction: position % 1 };
+  }).sort((a, b) => a.slot - b.slot || a.fraction - b.fraction);
+  const rows = [];
+  let child = 0;
+  for (let slot = 0; slot <= tabIds.length; slot++) {
+    while (children[child]?.slot === slot) rows.push(children[child++]);
+    if (slot < tabIds.length) rows.push({ kind: "tab", id: tabIds[slot] });
+  }
+  return rows;
+}
+
+function positionsForOrder(rows, parentId) {
+  const positions = [];
+  const denominator = rows.filter((row) => row.kind === "group").length + 1;
+  let slot = 0;
+  let rank = 0;
+  for (const row of rows) {
+    if (row.kind === "tab") {
+      slot++;
+      rank = 0;
+    } else {
+      positions.push([row.id, parentId, slot + ++rank / denominator]);
+    }
+  }
+  return positions;
+}
+
+function directGroupOrder(parentId, tabsById, parents, positions) {
+  const memberIds = [];
+  const groupIds = new Set();
+  for (const tab of [...tabsById.values()].sort((a, b) => a.index - b.index)) {
+    if (tab.hidden) continue;
+    if (tab.groupId === parentId) memberIds.push(tab.id);
+    if (parents.get(tab.groupId) === parentId) groupIds.add(tab.groupId);
+  }
+  return mixedGroupOrder(memberIds, [...groupIds], positions);
+}
+
+function insertAtDrop(rows, target, added) {
+  if (target.zone === "onto") {
+    rows.push(...added);
+    return;
+  }
+  const id = target.kind === "group" ? target.groupId : target.tabId;
+  const index = rows.findIndex((row) => row.kind === target.kind && row.id === id);
+  if (index >= 0) rows.splice(index + Number(target.zone === "after"), 0, ...added);
+  else rows.push(...added);
+}
+
 function buildLayout(tabs, groupsById, parents = new Map(), positions = new Map()) {
   const sorted = tabs.filter((tab) => !tab.hidden).sort((a, b) => a.index - b.index);
   const pinned = [];
@@ -69,18 +122,15 @@ function buildLayout(tabs, groupsById, parents = new Map(), positions = new Map(
     rows.push({ kind: "group", group, count: members.length, depth });
     // В свёрнутом дереве оставляем видимой цепочку активной вкладки.
     const hideChildren = hidden || group.collapsed;
-    const slots = new Map();
-    for (const child of children) {
-      const position = Math.min(positions.get(child.group.id) ?? members.length, members.length);
-      if (!slots.has(position)) slots.set(position, []);
-      slots.get(position).push({ node: child, depth: depth + 1, hidden: hideChildren });
-    }
-    for (let i = members.length; i >= 0; i--) {
-      const tab = members[i];
-      if (tab && (!hideChildren || tab.active)) stack.push({ node: { kind: "tab", tab, groupId: group.id, depth } });
-      const childrenAtPosition = slots.get(i);
-      if (!childrenAtPosition) continue;
-      for (let j = childrenAtPosition.length - 1; j >= 0; j--) stack.push(childrenAtPosition[j]);
+    const order = mixedGroupOrder(members.map((tab) => tab.id), children.map((child) => child.group.id), positions);
+    const memberById = new Map(members.map((tab) => [tab.id, tab]));
+    for (const row of order.reverse()) {
+      if (row.kind === "group") {
+        stack.push({ node: nodes.get(row.id), depth: depth + 1, hidden: hideChildren });
+      } else {
+        const tab = memberById.get(row.id);
+        if (!hideChildren || tab.active) stack.push({ node: { kind: "tab", tab, groupId: group.id, depth } });
+      }
     }
   }
 
@@ -235,6 +285,49 @@ function planGroupDrop(groupId, target, tabsById, parents = new Map(), positions
     plan.position = positions.get(otherGroupId);
   }
   return plan;
+}
+
+function planNestedGroupOrder(groupId, parentId, target, tabsById, parents, positions) {
+  const rows = directGroupOrder(parentId, tabsById, parents, positions)
+    .filter((row) => row.kind !== "group" || row.id !== groupId);
+  insertAtDrop(rows, target, [{ kind: "group", id: groupId }]);
+  return positionsForOrder(rows, parentId);
+}
+
+function planMixedTabOrder(plan, target, tabsById, parents, positions) {
+  const createsSubgroup = plan.group?.type === "subgroup";
+  const moved = new Set(plan.ids);
+  if (createsSubgroup) moved.add(target.tabId);
+  const destination = createsSubgroup ? tabsById.get(target.tabId).groupId : plan.group?.groupId;
+  const affected = new Set([...moved].map((id) => tabsById.get(id)?.groupId));
+  affected.add(destination);
+  affected.delete(undefined);
+  affected.delete(NO_GROUP);
+
+  const changes = [];
+  let anchor = plan.anchor;
+  for (const parentId of affected) {
+    const rows = directGroupOrder(parentId, tabsById, parents, positions);
+    if (!rows.some((row) => row.kind === "group") && !(createsSubgroup && parentId === destination)) continue;
+    if (parentId === destination) {
+      if (createsSubgroup) {
+        insertAtDrop(rows, { ...target, zone: "before" }, [{ kind: "group", id: null }]);
+      } else {
+        const added = plan.ids.map((id) => ({ kind: "tab", id }));
+        const keep = rows.filter((row) => row.kind === "group" || !moved.has(row.id));
+        insertAtDrop(keep, target, added);
+        const insertion = keep.indexOf(added[0]);
+        const next = keep.slice(insertion + added.length).find((row) => row.kind === "tab");
+        const previous = keep.slice(0, insertion).findLast((row) => row.kind === "tab");
+        anchor = next ? { tabId: next.id, side: "before" } : previous ? { tabId: previous.id, side: "after" } : null;
+        changes.push(...positionsForOrder(keep, parentId));
+        continue;
+      }
+    }
+    const keep = rows.filter((row) => row.kind === "group" || !moved.has(row.id));
+    changes.push(...positionsForOrder(keep, parentId));
+  }
+  return { anchor, changes };
 }
 
 // Итоговый index для tabs.move(ids, {index}) по свежему списку вкладок окна.

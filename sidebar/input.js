@@ -428,6 +428,8 @@ document.addEventListener("drop", (e) => {
 async function executeDrop(ids, target, createSubgroups = true) {
   const plan = planDrop(ids, target, state.tabs, state.groupParents, createSubgroups);
   if (!plan) return;
+  const order = planMixedTabOrder(plan, target, state.tabs, state.groupParents, state.groupPositions);
+  let newSubgroupId;
 
   try {
     // Вкладки, перетащенные из панели другого окна, сначала переносим сюда.
@@ -440,10 +442,11 @@ async function executeDrop(ids, target, createSubgroups = true) {
       } else if (plan.group.type === "new") {
         state.renameGroupId = await browser.tabs.group({ tabIds: [plan.group.withTabId, ...plan.ids] });
       } else if (plan.group.type === "subgroup") {
-        state.renameGroupId = await browser.runtime.sendMessage({
+        newSubgroupId = await browser.runtime.sendMessage({
           type: "subgroupFromTabs",
           tabIds: [plan.group.withTabId, ...plan.ids],
         });
+        state.renameGroupId = newSubgroupId;
       } else if (plan.group.type === "ungroup") {
         const grouped = plan.ids.filter((id) => state.tabs.has(id) && isGrouped(state.tabs.get(id)));
         if (grouped.length) await browser.tabs.ungroup(grouped);
@@ -452,10 +455,14 @@ async function executeDrop(ids, target, createSubgroups = true) {
 
     // Групповые операции сами переставляют вкладки, поэтому индекс считается
     // по свежему состоянию окна, а не по тому, что было на момент броска.
-    if (plan.anchor) {
+    if (order.anchor) {
       const fresh = await browser.tabs.query({ windowId: state.windowId });
-      const index = computeMoveIndex(fresh, plan.ids, plan.anchor);
+      const index = computeMoveIndex(fresh, plan.ids, order.anchor);
       if (index !== null) await browser.tabs.move(plan.ids, { index });
+    }
+    if (order.changes.length) {
+      const positions = order.changes.map(([groupId, parentId, position]) => [groupId ?? newSubgroupId, parentId, position]);
+      await browser.runtime.sendMessage({ type: "setSubgroupPositions", positions });
     }
   } catch (err) {
     report(err);
@@ -471,10 +478,12 @@ async function executeGroupDrop(gid, target) {
   const plan = planGroupDrop(gid, target, state.tabs, state.groupParents, state.groupPositions);
   if (!plan) return;
   const foreign = !state.groups.has(gid);
-  const moveParent = { type: "setGroupParent", groupId: gid, parentId: plan.parentId, position: plan.position };
+  const positions = plan.parentId === undefined ? [] :
+    planNestedGroupOrder(gid, plan.parentId, target, state.tabs, state.groupParents, state.groupPositions);
+  const moveParent = { type: "setGroupParent", groupId: gid, parentId: plan.parentId, positions };
 
   try {
-    if (!plan.anchor && !foreign) {
+    if (plan.parentId !== undefined && !foreign) {
       await browser.runtime.sendMessage(moveParent);
       return;
     }

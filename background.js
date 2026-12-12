@@ -216,12 +216,13 @@ async function createSubgroup(parentId, tabIds) {
   return id;
 }
 
-async function setGroupParent(groupId, parentId, position) {
+async function setGroupParent(groupId, parentId, positions) {
   if (parentId === undefined) return groupHierarchy.set(groupId, undefined);
   const group = await browser.tabGroups.get(groupId);
   const groups = await browser.tabGroups.query({ windowId: group.windowId });
   if (!groups.some((parent) => parent.id === parentId)) throw new Error("Родительская группа находится в другом окне");
-  await groupHierarchy.set(groupId, parentId, position);
+  const [, , position] = positions.find(([id]) => id === groupId) || [];
+  await groupHierarchy.set(groupId, parentId, position, positions);
   await expandGroupBranch(parentId, groups);
 }
 
@@ -1780,7 +1781,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     });
   }
   if (msg.type === "setGroupParent" && Number.isInteger(msg.groupId) &&
-      (msg.parentId === undefined || Number.isInteger(msg.parentId))) return setGroupParent(msg.groupId, msg.parentId, msg.position);
+      (msg.parentId === undefined || Number.isInteger(msg.parentId))) return setGroupParent(msg.groupId, msg.parentId, msg.positions || []);
+  if (msg.type === "setSubgroupPositions" && Array.isArray(msg.positions)) return groupHierarchy.setPositions(msg.positions);
   if (msg.type === "promoteSubgroup" && Number.isInteger(msg.groupId)) return promoteSubgroup(msg.groupId);
   if (msg.type === "patchSettings") return patchSettings(msg.patch);
   if (msg.type === "getVolumes") return Promise.resolve(Object.fromEntries(tabVolumes));

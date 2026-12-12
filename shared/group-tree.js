@@ -30,10 +30,20 @@
       for (const pair of raw) {
         if (!Array.isArray(pair)) continue;
         const [child, , position] = pair;
-        if (Number.isInteger(child) && Number.isInteger(position) && position >= 0) positions.set(child, position);
+        if (Number.isInteger(child) && validPosition(position)) positions.set(child, position);
       }
     }
     return positions;
+  }
+
+  function validPosition(position) {
+    return Number.isFinite(position) && position >= 0;
+  }
+
+  function applyPositions(parents, positions, entries) {
+    for (const [child, parent, position] of entries) {
+      if (parents.get(child) === parent && validPosition(position)) positions.set(child, position);
+    }
   }
 
   function savedGroupLinks(groups, matched) {
@@ -80,13 +90,14 @@
       get: () => queue.then(() => current),
       getLayout: () => queue.then(() => ({ parents: current, positions })),
       hasState: () => queue.then(() => hasState),
-      set(child, parent, position) {
+      set(child, parent, position, siblings = []) {
         return update((next, nextPositions) => {
           if (parent === undefined) next.delete(child);
           else if (canSetParent(next, child, parent)) next.set(child, parent);
           else throw new Error("Группа не может быть вложена в свою подгруппу");
-          if (parent !== undefined && Number.isInteger(position) && position >= 0) nextPositions.set(child, position);
+          if (parent !== undefined && validPosition(position)) nextPositions.set(child, position);
           else nextPositions.delete(child);
+          applyPositions(next, nextPositions, siblings);
         });
       },
       remove(groupId) {
@@ -107,10 +118,13 @@
           for (const [child, parent, position] of links) {
             if (!canSetParent(next, child, parent)) continue;
             next.set(child, parent);
-            if (Number.isInteger(position) && position >= 0) nextPositions.set(child, position);
+            if (validPosition(position)) nextPositions.set(child, position);
             else nextPositions.delete(child);
           }
         });
+      },
+      setPositions(entries) {
+        return update((next, nextPositions) => applyPositions(next, nextPositions, entries));
       },
     };
   }
