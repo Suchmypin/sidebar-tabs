@@ -267,7 +267,7 @@ async function createSubgroup(parentId, tabIds) {
   } finally {
     convertingGroups.delete(parentId);
   }
-  await browser.tabGroups.update(id, { title: "Подгруппа", color: parent.color });
+  await browser.tabGroups.update(id, { color: parent.color });
   await expandGroupBranch(parentId, groups);
   if (newTab) await browser.tabs.update(newTab.id, { active: true });
   return id;

@@ -173,6 +173,7 @@
           title: el.title,
           data: { ...el.dataset },
           ...(cmd.geometry && { rect: el.getBoundingClientRect().toJSON() }),
+          ...(cmd.before && { before: view.getComputedStyle(el, "::before").content }),
         }));
       }
       case "uiCall": {
