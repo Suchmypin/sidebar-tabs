@@ -1120,20 +1120,27 @@ scenario("перезапуск: сайт недоступен — закрепл
   await cmd("close", { tabId: restored.find((t) => t.url === url).id });
 });
 
-scenario("перезапуск: копия возвращается вручную, только недостающие вкладки", async () => {
+scenario("перезапуск: параллельный ручной возврат копии открывает только недостающие вкладки", async () => {
   const before = await sessionTabs();
   const gone = before.find((t) => t.url.endsWith("xd"));
+  const missingPin = before.find((t) => t.url.endsWith("xpin1"));
   const urls = before.filter((t) => t.url.includes("session=x")).map((t) => t.url);
   const { backups } = await cmd("listBackups");
   const backup = backups.find((b) => b.reason === "startup" && b.tabs >= urls.length);
+  const otherPin = await cmd("open", { url: page("blank", "otherPin=1") });
+  await cmd("pin", { tabId: otherPin });
   await cmd("close", { tabId: gone.id });
-  await waitCmd("вкладка закрыта", "tabsAll", {}, (all) => !all.some((t) => t.id === gone.id));
+  await cmd("close", { tabId: missingPin.id });
+  await waitCmd("вкладки закрыты", "tabsAll", {}, (all) => !all.some((t) => t.id === gone.id || t.id === missingPin.id));
   await cmd("optionsOpen");
   await waitCmd("копии видны в настройках", "optionsQuery", { selector: `.backup[data-key="${backup.key}"] button` }, (r) => r.length === 1);
-  const report = await cmd("restoreBackup", { key: backup.key });
-  check(report.failed.length === 0, "отказов нет", report);
-  const after = await waitCmd("вкладка вернулась", "tabsAll", {}, (all) => all.some((t) => t.url === gone.url) && all);
+  const reports = await cmd("restoreBackupTwice", { key: backup.key });
+  check(reports.every((report) => !report.error && report.failed.length === 0), "отказов нет", reports);
+  const after = await cmd("tabsAll");
+  check(after.some((t) => t.url === missingPin.url && t.pinned), "закреплённая вкладка вернулась", after);
+  check(after.some((t) => t.id === otherPin && t.pinned), "другая закреплённая осталась на месте", after);
   for (const url of urls) check(after.filter((t) => t.url === url).length === 1, "копий нет: " + url, after);
+  await cmd("close", { tabId: otherPin });
 });
 
 // После перезапусков: сценарий открывает своё окно, панель здесь уже не нужна.

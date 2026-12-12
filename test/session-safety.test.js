@@ -304,6 +304,34 @@ test("старт: пока решение не принято, ничего не
   assert.ok(browser.__calls.storageSet.some((o) => o.lastSession), "после решения запись разрешена");
 });
 
+test("старт: ошибка чтения сохраняет исходный снимок до успешной повторной проверки", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = pinnedSession();
+  const browser = createMockBrowser({ initialStorage: { lastSession: original } });
+  const read = browser.storage.local.get;
+  let unavailable = true;
+  browser.storage.local.get = async (keys) => {
+    if (keys === "lastSession" && unavailable) throw new Error("временная ошибка чтения");
+    return read(keys);
+  };
+  browser.__windowsGetAllImpl = async () => [pinnedStart()];
+  const bg = load(browser);
+
+  await bg.checkAndRestoreOnStartup();
+  await bg.runSave();
+  assert.deepEqual(browser.__storageData.lastSession, original);
+  assert.equal(browser.__calls.tabsCreate.length, 0);
+
+  unavailable = false;
+  t.mock.timers.tick(bg.SAVE_RETRY_MS);
+  await flush();
+  assert.deepEqual(browser.__calls.tabsCreate.map((call) => call.url), [
+    "https://a.com/",
+    "https://b.com/",
+    "https://c.com/",
+  ]);
+});
+
 test("старт: проверка выполняется один раз, опоздавший onStartup её не повторяет", async () => {
   const browser = createMockBrowser({ initialStorage: { lastSession: session(saved("https://a.com/", { active: true })) } });
   browser.__windowsGetAllImpl = async () => [openWin([openTab(3, "about:newtab", { active: true })])];
@@ -415,6 +443,45 @@ test("старт: хранилище недоступно для копий — 
   assert.equal(browser.__calls.tabsCreate[0].url, "https://a.com/");
 });
 
+test("старт: при сбое резервирования исходный снимок остаётся до успешной записи копии", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = pinnedSession();
+  const browser = createMockBrowser({ initialStorage: { lastSession: original } });
+  browser.__windowsGetAllImpl = async () => [pinnedStart()];
+  let backupUnavailable = true;
+  browser.__storageSetImpl = async (data) => {
+    if (backupUnavailable && Object.keys(data).some((key) => key.startsWith("sessionBackup:event:"))) {
+      throw new Error("временная ошибка резервирования");
+    }
+  };
+  const bg = load(browser);
+
+  await bg.checkAndRestoreOnStartup();
+  await flush();
+  assert.deepEqual(browser.__storageData.lastSession, original);
+
+  backupUnavailable = false;
+  t.mock.timers.tick(bg.SAVE_RETRY_MS);
+  await flush();
+  const backup = browser.__storageData["sessionBackup:event:0"];
+  assert.deepEqual(backup.windows, original.windows);
+  assert.equal(backup.version, 1);
+  assert.equal(browser.__storageData.lastSession.version, 1);
+});
+
+test("старт: снимок более новой версии нельзя перезаписать", async () => {
+  const original = { ...pinnedSession(), version: 2 };
+  const browser = createMockBrowser({ initialStorage: { lastSession: original } });
+  browser.__windowsGetAllImpl = async () => [pinnedStart()];
+  const bg = load(browser);
+
+  await bg.checkAndRestoreOnStartup();
+  await bg.runSave();
+
+  assert.deepEqual(browser.__storageData.lastSession, original);
+  assert.equal(browser.__calls.tabsCreate.length, 0);
+});
+
 test("повторное восстановление ничего не удваивает", async () => {
   const browser = createMockBrowser();
   const bg = load(browser);
@@ -438,22 +505,44 @@ test("planRestore: одинаковые вкладки считаются пош
   assert.deepEqual([...plan.skip], [0], "вторая копия a.com и b.com из контейнера не открыты");
 });
 
-test("зависшее восстановление не выключает сохранение навсегда", async (t) => {
+test("после таймаута не меняется отчёт и не выполняются новые команды Firefox", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const browser = createMockBrowser();
-  browser.__tabsCreateImpl = () => new Promise(() => {});
+  const original = session(
+    saved("https://a.com/", { pinned: true, cookieStoreId: "firefox-container-1" }),
+    saved("https://b.com/")
+  );
+  const browser = createMockBrowser({ initialStorage: { lastSession: original } });
+  let finishCreate;
+  browser.__tabsCreateImpl = ({ url, ...props }) => url === "https://a.com/"
+    ? new Promise((resolve) => { finishCreate = () => resolve({ id: 8, url, ...props }); })
+    : Promise.resolve({ id: 9, url, ...props });
+  const win = openWin([openTab(3, "https://other.com/", { active: true })]);
+  browser.__windowsGetAllImpl = async () => [win];
   const bg = load(browser);
 
-  const pending = bg.restoreSession(session(saved("https://a.com/"), saved("https://b.com/")), null);
-  await flush();
+  const pending = bg.restoreBackup("lastSession");
   await flush();
   assert.equal(bg._getIsRestoring(), true);
 
   t.mock.timers.tick(bg.RESTORE_TIMEOUT_MS);
   const report = await pending;
-
-  assert.equal(bg._getIsRestoring(), false);
+  const returned = structuredClone(report);
   assert.match(report.error, /timed out/);
+  await bg.runSave();
+  assert.deepEqual(browser.__storageData.lastSession, original);
+  const { backups } = await bg.listBackups();
+  const temporary = backups.find((copy) => copy.reason === "interrupted");
+  assert.equal(temporary.tabs, 1);
+  await assert.rejects(() => bg.restoreBackup(temporary.key), /предыдущую попытку/);
+
+  finishCreate();
+  await flush();
+  assert.deepEqual(report, returned);
+  assert.equal(browser.__calls.tabsUpdate.length, 0);
+  assert.equal(browser.__calls.tabsMove.length, 0);
+  assert.equal(bg._getIsRestoring(), false);
+  assert.equal(browser.__storageData.lastSession.windows[0].tabs[0].url, "https://other.com/");
+  assert.deepEqual(browser.__storageData["sessionBackup:event:0"].windows, original.windows);
 });
 
 test("сохранение: резко меньше вкладок — прошлый снимок уходит в копии до замены", async () => {
@@ -544,6 +633,23 @@ test("копии: по таймеру только при изменениях, 
   assert.ok(Object.keys(browser.__storageData).some((k) => k.startsWith("sessionBackup:timed:")));
 });
 
+test("копии: следующий тик повторяет запись после временной ошибки", async () => {
+  const browser = createMockBrowser();
+  browser.__windowsGetAllImpl = async () => [openWin([openTab(1, "https://a.com/")])];
+  let attempts = 0;
+  browser.__storageSetImpl = async (data) => {
+    if (Object.keys(data).some((key) => key.startsWith("sessionBackup:timed:")) && ++attempts === 1) {
+      throw new Error("временная ошибка записи");
+    }
+  };
+  const bg = load(browser);
+  await bg.captureSession();
+
+  assert.equal(await bg.backupTick(), false);
+  assert.equal(await bg.backupTick(), true);
+  assert.equal(attempts, 2);
+});
+
 test("ручной возврат: только недостающее, в новом окне; открытые вкладки не трогаются", async () => {
   const browser = createMockBrowser({
     initialStorage: { "sessionBackup:event:0": { ...session(saved("https://open.com/"), saved("https://gone.com/", { active: true })), backedUpAt: 5, reason: "startup" } },
@@ -565,4 +671,42 @@ test("ручной возврат: чужой ключ хранилища не �
   const bg = load(browser);
 
   await assert.rejects(() => bg.restoreBackup("favicons"), /Нет такой копии/);
+});
+
+test("ручной возврат: другая закреплённая вкладка не заменяет вкладку из копии", async () => {
+  const original = session(saved("https://a.com/", { pinned: true }));
+  const browser = createMockBrowser({ initialStorage: { "sessionBackup:event:0": original } });
+  browser.__windowsGetAllImpl = async () => [openWin([openTab(1, "https://other.com/", { pinned: true })])];
+  const bg = load(browser);
+
+  const report = await bg.restoreBackup("sessionBackup:event:0");
+
+  assert.equal(report.restored, 1);
+  assert.equal(browser.__calls.windowsCreate.length, 1);
+  assert.equal(browser.__calls.tabsUpdate[0][1].url, "https://a.com/");
+});
+
+test("ручной возврат: параллельный запрос сверяется с окнами после первого восстановления", async () => {
+  const original = session(saved("https://a.com/"), saved("https://b.com/"));
+  const browser = createMockBrowser({ initialStorage: { "sessionBackup:event:0": original } });
+  const windows = [openWin([openTab(1, "https://other.com/")])];
+  browser.__windowsGetAllImpl = async () => structuredClone(windows);
+  browser.__windowsCreateImpl = async (_, win) => {
+    windows.push(win);
+    return structuredClone(win);
+  };
+  browser.__tabsUpdateImpl = async (id, props) => {
+    const tab = windows.flatMap((win) => win.tabs).find((tab) => tab.id === id);
+    return Object.assign(tab, props);
+  };
+  browser.__tabsCreateImpl = async (props) => {
+    const tab = { id: 9999, ...props };
+    windows.find((win) => win.id === props.windowId).tabs.push(tab);
+    return tab;
+  };
+  const bg = load(browser);
+
+  await Promise.all([bg.restoreBackup("sessionBackup:event:0"), bg.restoreBackup("sessionBackup:event:0")]);
+  assert.equal(browser.__calls.windowsCreate.length, 1);
+  assert.deepEqual(browser.__calls.tabsCreate.map((call) => call.url), ["https://b.com/"]);
 });

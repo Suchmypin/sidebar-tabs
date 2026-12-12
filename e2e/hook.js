@@ -263,8 +263,8 @@
       }
       case "listBackups":
         return listBackups();
-      case "restoreBackup":
-        return restoreBackup(cmd.key);
+      case "restoreBackupTwice":
+        return Promise.all([restoreBackup(cmd.key), restoreBackup(cmd.key)]);
       case "storage":
         return (await browser.storage.local.get(cmd.key))[cmd.key] || null;
       case "tabInfo": {

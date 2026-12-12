@@ -33,6 +33,9 @@
     "scripts": [
       "shared/settings.js",
       "sidebar/model.js",
+      "shared/session-plan.js",
+      "shared/session-store.js",
+      "shared/session-restore.js",
       "background.js"
     ],
     "persistent": true

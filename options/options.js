@@ -651,7 +651,9 @@ async function renderBackground() {
 
 const BACKUP_REASONS = {
   current: "Текущая сессия",
+  interrupted: "Снимок после задержки восстановления",
   startup: "При запуске браузера",
+  manual: "Перед ручным восстановлением",
   shrink: "Вкладок стало намного меньше",
   timed: "По расписанию",
 };
