@@ -18,3 +18,19 @@ jobs:
         with:
           name: sidebar-tabs.xpi
           path: dist/sidebar-tabs.xpi
+
+  firefox-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795 # v1
+        id: firefox
+        with:
+          firefox-version: latest-devedition
+      - run: npm run e2e -- перезапуск
+        env:
+          FIREFOX: ${{ steps.firefox.outputs.firefox-path }}

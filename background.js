@@ -12,13 +12,21 @@
  * это самый надёжный вариант из доступных для MV2.
  */
 
-const STORAGE_KEY = "lastSession";
-
 // Общая логика: в браузере эти файлы подключены в манифесте раньше фона,
 // в node (тесты) — берутся через require.
 const inNode = typeof module !== "undefined" && module.exports;
 const Settings = inNode ? require("./shared/settings.js") : globalThis.SidebarSettings;
 const Model = inNode ? require("./sidebar/model.js") : { duplicatesToClose, stepRate, DEFAULT_STORE };
+const createSessionPlanner = inNode ? require("./shared/session-plan.js") : globalThis.createSessionPlanner;
+const sessionPlanner = createSessionPlanner(Model.DEFAULT_STORE);
+const { isContainerStore, looksLikeFreshUrl, isTransientTab, isGroupedTab, isSameBrowserRun, planRestore } = sessionPlanner;
+const SessionStore = inNode ? require("./shared/session-store.js") : globalThis.SidebarSessionStore;
+const { STORAGE_KEY, BACKUP_PREFIX, BACKUP_RINGS, RESTORE_REPORT_KEY, cleanSession, countTabs } = SessionStore;
+const sessionStore = SessionStore.createSessionStore(browser.storage.local);
+const { listBackups } = sessionStore;
+const SessionRestore = inNode ? require("./shared/session-restore.js") : globalThis.SidebarSessionRestore;
+const { createRestoreCoordinator, restoreStep } = SessionRestore;
+const { restoreWindows, restoreIntoWindow, restoreGroupsInWindow } = SessionRestore.createSessionExecutor(browser, sessionPlanner);
 
 // Обычный дебаунс: ждём затишья SAVE_DEBOUNCE_MS после последнего события.
 // SAVE_MAX_WAIT_MS — страховка от сайтов, которые шлют события непрерывно
@@ -42,24 +50,23 @@ const RESTORABLE_SCHEMES = ["http:", "https:", "file:", "ftp:"];
 // стоит, потому что onStartup означает: Firefox уже вернул свои окна. До конца
 // проверки ничего не пишем, lastSession остаётся нетронутым.
 const STARTUP_GATE_MS = 10000;
-// Зависшее восстановление не должно навсегда выключить сохранение.
+// Срок ожидания результата команды восстановления.
 const RESTORE_TIMEOUT_MS = 120000;
 
 // Резервные копии лежат отдельно от lastSession, по копии на ключ: запись одной
 // не задевает остальные. Два кольца, чтобы частые копии по таймеру не вытесняли
 // копии событий (запуск браузера, резкое сокращение числа вкладок).
-const BACKUP_PREFIX = "sessionBackup:";
-const BACKUP_RINGS = { event: 8, timed: 6 };
 const BACKUP_INTERVAL_MS = 30 * 60 * 1000;
 // Снимок потерял столько вкладок сразу — прошлый стоит сохранить отдельно.
 const SHRINK_MIN_LOST = 3;
 const SHRINK_MIN_SHARE = 0.25;
-const RESTORE_REPORT_KEY = "lastRestoreReport";
 
 let saveTimer = null;
 let pendingSince = null;
 let lastSavedSerialized = null;
-let isRestoring = false;
+let lastInterruptedSerialized = null;
+const restoreCoordinator = createRestoreCoordinator(RESTORE_TIMEOUT_MS, () => runSave());
+const { isBusy: isRestoring } = restoreCoordinator;
 let saveRunning = null;
 let saveAgain = false;
 let saveRetryTimer = null;
@@ -69,6 +76,9 @@ let saveFailures = 0;
 // _setStartupPending.
 let startupPending = !inNode;
 let startupChecked = false;
+let startupCheck = null;
+let startupAttempts = 0;
+let sessionBackupPending = null;
 let startupGateTimer = startupPending ? setTimeout(checkAndRestoreOnStartup, STARTUP_GATE_MS) : null;
 let lastBackupSerialized = null;
 
@@ -77,7 +87,7 @@ let lastBackupSerialized = null;
 // затереть копию до того, как onStartup её прочитает и восстановит.
 // Нужна только проверке при старте; если старта не было (фон перезапущен
 // обновлением расширения), через минуту отпускаем — не держим снимок в памяти.
-let startupStored = browser.storage.local.get(STORAGE_KEY).catch(() => null);
+let startupStored = sessionStore.readCurrent().then((session) => ({ session }), () => null);
 const startupStoredTimer = setTimeout(() => (startupStored = null), 60000);
 // Под node (тесты) таймер не должен держать процесс.
 if (startupStoredTimer && startupStoredTimer.unref) startupStoredTimer.unref();
@@ -91,23 +101,6 @@ function isRestorableUrl(url) {
   } catch (e) {
     return false;
   }
-}
-
-function isContainerStore(id) {
-  return typeof id === "string" && id !== "" && id !== Model.DEFAULT_STORE && id !== "firefox-private";
-}
-
-function looksLikeFreshUrl(url) {
-  return url === "about:newtab" || url === "about:blank" || url === "about:home";
-}
-
-// about:blank со статусом "loading" — переходное состояние вкладки за миг до
-// настоящей навигации (например window.open() или редирект). Если снимок
-// попадёт ровно в этот момент, вкладка "потеряет" реальный адрес и после
-// восстановления останется пустой. Уже загруженный (status: "complete")
-// about:blank — это осознанно пустая вкладка пользователя, её сохраняем как есть.
-function isTransientTab(tab) {
-  return tab.url === "about:blank" && tab.status === "loading";
 }
 
 // Firefox начиная с некоторой версии поддерживает нативные группы вкладок
@@ -162,12 +155,15 @@ async function captureWindow(win) {
   return { tabs, groups };
 }
 
-function countTabs(windows) {
-  return windows.reduce((sum, w) => sum + w.tabs.length, 0);
+function sessionWriteMode() {
+  if (startupPending) return null;
+  if (restoreCoordinator.isDraining()) return "interrupted";
+  return isRestoring() ? null : "current";
 }
 
 async function captureSession() {
-  if (isRestoring || startupPending) return;
+  const mode = sessionWriteMode();
+  if (!mode) return;
 
   const windows = await browser.windows.getAll({ populate: true });
 
@@ -179,10 +175,19 @@ async function captureSession() {
     (win) => win.tabs.length > 0
   );
 
-  if (snapshot.length === 0) return;
+  if (snapshot.length === 0 || sessionWriteMode() !== mode) return;
 
   // Ничего не изменилось с прошлого сохранения — не пишем лишний раз на диск.
   const serialized = JSON.stringify(snapshot);
+  if (mode === "interrupted") {
+    // Уже отправленный вызов Firefox может завершиться позже. Сохраняем
+    // текущее состояние отдельно, чтобы не потерять новые вкладки и исходную сессию.
+    if (serialized !== lastInterruptedSerialized) {
+      await sessionStore.writeDuringRestore(snapshot, Date.now());
+      lastInterruptedSerialized = serialized;
+    }
+    return;
+  }
   if (serialized === lastSavedSerialized) return;
 
   // Вкладок резко стало меньше: это может быть и ошибка, и случайное закрытие
@@ -195,15 +200,18 @@ async function captureSession() {
     }
   }
 
-  // Снимок долго собирался: за это время могло начаться восстановление.
-  if (isRestoring || startupPending) return;
+  // Если резервирование перед восстановлением не удалось, сохраняем
+  // исходный снимок прежде, чем заменить его текущим состоянием окон.
+  if (sessionBackupPending) {
+    const pending = sessionBackupPending;
+    await sessionStore.backup(pending.session, pending.reason);
+    if (sessionBackupPending === pending) sessionBackupPending = null;
+  }
 
-  await browser.storage.local.set({
-    [STORAGE_KEY]: {
-      windows: snapshot,
-      savedAt: Date.now(),
-    },
-  });
+  // Снимок долго собирался: за это время могло начаться восстановление.
+  if (isRestoring() || startupPending) return;
+
+  await sessionStore.writeCurrent(snapshot, Date.now());
 
   // lastSavedSerialized обновляем только ПОСЛЕ успешной записи. Если бы мы
   // помечали снимок как "сохранённый" до await, а storage.local.set затем
@@ -243,126 +251,64 @@ function runSave() {
 
 // ---------------------------------------------------------------- резервные копии
 
-// Снимок из хранилища: всё, что нельзя восстановить, отбрасывается.
-// Нет ни одной пригодной вкладки — null.
-function cleanSession(session) {
-  if (!session || !Array.isArray(session.windows)) return null;
-  const windows = [];
-  for (const win of session.windows) {
-    if (!win || !Array.isArray(win.tabs)) continue;
-    const tabs = win.tabs.filter((t) => t && typeof t.url === "string" && t.url);
-    // Индексы groupKey указывают на win.groups, а не на вкладки, поэтому фильтр им не мешает.
-    if (tabs.length) windows.push({ tabs, groups: Array.isArray(win.groups) ? win.groups : [] });
-  }
-  return windows.length ? { windows, savedAt: session.savedAt } : null;
-}
-
-function backupKeys(ring) {
-  return Array.from({ length: BACKUP_RINGS[ring] }, (_, i) => `${BACKUP_PREFIX}${ring}:${i}`);
-}
-
-function allBackupKeys() {
-  return Object.keys(BACKUP_RINGS).flatMap(backupKeys);
-}
-
-function isBackupKey(key) {
-  return allBackupKeys().includes(key);
-}
-
-// Какую ячейку занять: пустую, иначе самую старую. Самую большую копию кольца
-// не трогаем: череда коротких сессий не должна вытеснить настоящую.
-function pickBackupSlot(keys, stored) {
-  const empty = keys.find((k) => !stored[k]);
-  if (empty) return empty;
-  const biggest = keys.reduce((a, b) => (countTabs(stored[b].windows) > countTabs(stored[a].windows) ? b : a));
-  const others = keys.filter((k) => k !== biggest);
-  return others.reduce((a, b) => (stored[b].backedUpAt < stored[a].backedUpAt ? b : a));
-}
-
-// Сбой копии никогда не мешает основному делу: сохранению и восстановлению.
 async function backupSession(session, reason) {
+  const clean = cleanSession(session);
+  if (!clean) return false;
   try {
-    const clean = cleanSession(session);
-    if (!clean) return false;
-    const ring = reason === "timed" ? "timed" : "event";
-    const keys = backupKeys(ring);
-    const stored = await browser.storage.local.get(keys);
-    const serialized = JSON.stringify(clean.windows);
-    // Такая копия уже есть: новая ничего не добавит, а старую бы вытеснила.
-    if (keys.some((k) => stored[k] && JSON.stringify(stored[k].windows) === serialized)) return false;
-    const slot = pickBackupSlot(keys, stored);
-    await browser.storage.local.set({
-      [slot]: { windows: clean.windows, savedAt: clean.savedAt || Date.now(), backedUpAt: Date.now(), reason },
-    });
-    return true;
+    return await sessionStore.backup(clean, reason);
   } catch (err) {
     console.error("[sidebar-tabs] backup failed", err);
     return false;
   }
 }
 
-// Раз в полчаса: копия, если что-то изменилось, и сохранение, если повторы
-// записи исчерпались (тогда новых попыток могло больше не быть).
+// Раз в полчаса: копия изменившегося снимка и ещё одна попытка
+// сохранить сессию, если быстрые повторы закончились.
 async function backupTick() {
-  runSave();
+  if (startupPending) {
+    await checkAndRestoreOnStartup();
+    if (startupPending) return false;
+  }
+  await runSave();
   if (!lastSavedSerialized || lastSavedSerialized === lastBackupSerialized) return false;
   const serialized = lastSavedSerialized;
-  const done = await backupSession({ windows: JSON.parse(serialized), savedAt: Date.now() }, "timed");
-  lastBackupSerialized = serialized;
-  return done;
+  try {
+    const written = await sessionStore.backup({ windows: JSON.parse(serialized), savedAt: Date.now() }, "timed");
+    lastBackupSerialized = serialized;
+    return written;
+  } catch (err) {
+    console.error("[sidebar-tabs] periodic backup failed", err);
+    return false;
+  }
 }
 
 setInterval(backupTick, BACKUP_INTERVAL_MS);
 
-// Самая свежая из копий — запасной вариант, если основной снимок повреждён.
-async function newestBackup() {
-  const stored = await browser.storage.local.get(allBackupKeys());
-  let best = null;
-  for (const key of allBackupKeys()) {
-    const session = cleanSession(stored[key]);
-    if (session && (!best || (stored[key].backedUpAt || 0) > best.at)) best = { at: stored[key].backedUpAt || 0, session };
-  }
-  return best && best.session;
-}
-
-function describeSession(key, raw) {
-  const session = cleanSession(raw);
-  if (!session) return null;
-  return {
-    key,
-    reason: raw.reason || "current",
-    savedAt: session.savedAt || raw.backedUpAt || 0,
-    windows: session.windows.length,
-    tabs: countTabs(session.windows),
-    groups: session.windows.reduce((sum, w) => sum + w.groups.length, 0),
-  };
-}
-
-// Для страницы настроек: текущий снимок и копии, новые сверху.
-async function listBackups() {
-  const keys = [STORAGE_KEY, ...allBackupKeys()];
-  const stored = await browser.storage.local.get([...keys, RESTORE_REPORT_KEY]);
-  const list = keys.map((k) => describeSession(k, stored[k])).filter(Boolean);
-  list.sort((a, b) => (a.key === STORAGE_KEY ? -1 : b.key === STORAGE_KEY ? 1 : b.savedAt - a.savedAt));
-  return { backups: list, report: stored[RESTORE_REPORT_KEY] || null };
-}
-
 // Ручное восстановление: только то, чего сейчас нет, в новых окнах.
-async function restoreBackup(key) {
-  if (key !== STORAGE_KEY && !isBackupKey(key)) throw new Error("Нет такой копии");
-  const stored = await browser.storage.local.get(key);
-  const session = cleanSession(stored[key]);
-  if (!session) throw new Error("Копия повреждена");
-  const windows = await browser.windows.getAll({ populate: true });
-  const report = await restoreSession(session, null, normalWindowsOf(windows));
-  await saveRestoreReport(report);
-  runSave();
-  return report;
+function restoreBackup(key) {
+  return restoreCoordinator.enqueue(async () => {
+    if (startupPending) throw new Error("Расширение ещё проверяет сохранённую сессию");
+    const session = await sessionStore.readBackup(key);
+    if (!session) throw new Error("Копия повреждена");
+    const report = await performRestore(session, null, undefined, { protectSource: key === STORAGE_KEY });
+    await saveRestoreReport(report);
+    runSave();
+    return report;
+  });
+}
+
+async function protectRestoreSource(session, reason) {
+  try {
+    await sessionStore.backup(session, reason);
+  } catch (err) {
+    console.error("[sidebar-tabs] restore backup failed", err);
+    sessionBackupPending = { session, reason };
+  }
 }
 
 async function saveRestoreReport(report) {
   try {
-    await browser.storage.local.set({ [RESTORE_REPORT_KEY]: { ...report, at: Date.now() } });
+    await sessionStore.writeRestoreReport(report);
   } catch (err) {
     console.error("[sidebar-tabs] failed to store restore report", err);
   }
@@ -1451,7 +1397,7 @@ function onTabUrl(tab, created) {
   const key = ruleKey(tab.url);
   ruleMatches.set(tab.id, key);
   // Восстановление сессии воссоздаёт группы само — не вмешиваемся.
-  if (!key || isRestoring || (known ? key === prev : !created)) return;
+  if (!key || isRestoring() || (known ? key === prev : !created)) return;
   enqueueGroupRule(tab.id);
 }
 
@@ -1559,10 +1505,6 @@ const LEAVE_GROUP_WINDOW_MS = 1500;
 // windowId → { tabId, grouped, at, prev }
 const activeTabs = new Map();
 
-function isGroupedTab(tab) {
-  return tab.groupId !== undefined && tab.groupId !== -1;
-}
-
 function noteActiveTab(tab, prevClosed = false) {
   if (!tab || !tab.active || !Number.isInteger(tab.id)) return;
   const old = activeTabs.get(tab.windowId);
@@ -1646,7 +1588,7 @@ browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
     return;
   }
   // Заглушки при восстановлении закрываются намеренно.
-  if (isRestoring || startupPending) return;
+  if (isRestoring() || startupPending) return;
   const focus = wasActiveTab(windowId, tabId);
   const leaveGroup = settings.leaveGroupOnClose && wasActiveGrouped(windowId, tabId);
   if (leaveGroup) {
@@ -1751,221 +1693,15 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   return undefined;
 });
 
-// Свойства tabs.create по правилам Firefox (parent/ext-tabs.js). Он отклоняет:
-//   discarded вместе с active, с pinned, с about:-адресом;
-//   title без discarded;
-//   about:newtab и about:home как url (без url откроется новая вкладка).
-// Закреплённая вкладка создаётся отложенной и закрепляется следующим шагом:
-// так она не грузится при запуске, а сбой закрепления её не теряет.
-function restoredTabProps(windowId, data, index) {
-  const fresh = looksLikeFreshUrl(data.url);
-  const discarded = !data.active && !fresh;
-  const props = { windowId, active: false, discarded, index };
-  if (!fresh) props.url = data.url;
-  if (discarded) props.title = data.title || data.url;
-  else props.pinned = !!data.pinned;
-  if (isContainerStore(data.cookieStoreId)) props.cookieStoreId = data.cookieStoreId;
-  return props;
-}
-
-// Страница важнее всего остального: при отказе пробуем без контейнера (его могли
-// удалить), затем без отложенной загрузки и без позиции.
-async function createRestoredTab(props, data = {}) {
-  const { cookieStoreId, ...noContainer } = props;
-  const plain = { windowId: props.windowId, active: false };
-  if (props.url) plain.url = props.url;
-  const attempts = cookieStoreId ? [props, noContainer, plain] : [props, plain];
-  let tab = null;
-  let error = null;
-  for (const attempt of attempts) {
-    try {
-      tab = await browser.tabs.create(attempt);
-      break;
-    } catch (err) {
-      error = err;
-      console.error("[sidebar-tabs] restore attempt failed", attempt.url, err);
-    }
-  }
-  if (!tab) throw error;
-  if (data.pinned && !tab.pinned) {
-    try {
-      await browser.tabs.update(tab.id, { pinned: true });
-    } catch (err) {
-      console.error("[sidebar-tabs] failed to pin restored tab", data.url, err);
-    }
-  }
-  return tab;
-}
-
-// Вкладки создаются параллельно, заглушка стоит впереди, а уже открытые могут
-// быть где угодно, поэтому порядок приводится к снимку. Закреплённые и обычные
-// живут в разных зонах и правятся отдельно. Если среди открытых уже есть группа,
-// зону не трогаем: вкладка, поставленная рядом с группой, вступает в неё, а
-// правильная группа дороже правильного порядка.
-async function restoreTabOrder(windowId, tabsData, createdTabs, existing) {
-  try {
-    const current = await browser.tabs.query({ windowId });
-    const byId = new Map(current.map((t) => [t.id, t]));
-    const placed = [...createdTabs.map((t) => [t.originalIndex, t.id]), ...(existing || [])]
-      .filter(([, id]) => byId.has(id))
-      .sort((a, b) => a[0] - b[0]);
-    for (const pinned of [true, false]) {
-      const zone = placed.filter(([i]) => !!tabsData[i].pinned === pinned).map(([, id]) => id);
-      if (zone.length < 2 || zone.some((id) => byId.get(id).groupId > -1)) continue;
-      const first = Math.min(...zone.map((id) => byId.get(id).index));
-      if (zone.every((id, i) => byId.get(id).index === first + i)) continue;
-      await browser.tabs.move(zone, { index: first });
-    }
-  } catch (err) {
-    // Все вкладки на месте, пострадал только порядок.
-    console.error("[sidebar-tabs] failed to restore tab order", err);
-  }
-}
-
-// Восстанавливает вкладки в окне. Реальные страницы создаются отложенными: они
-// сразу в списке, но не грузятся, пока на них не переключатся. Единственная
-// заглушка (вкладка, уже открытая на старте) переиспользуется: так быстрее и без
-// мигания лишней вкладкой.
-//
-// options.skip — индексы вкладок, которые уже открыты; existing — пары [индекс, id]
-// этих вкладок; baseIndex — куда ставить новые; keepFocus — не забирать фокус
-// (пользователь открыл ссылку); activateId — активная вкладка снимка уже открыта,
-// переключиться на неё.
-async function restoreIntoWindow(windowId, tabsData, placeholderIds, options = {}) {
-  // originalIndex — позиция в исходном tabsData: единственный надёжный ключ,
-  // чтобы сопоставить созданную вкладку с её группой и местом.
-  let remaining = tabsData
-    .map((data, originalIndex) => ({ data, originalIndex }))
-    .filter((entry) => !(options.skip && options.skip.has(entry.originalIndex)));
-  let baseIndex = options.baseIndex !== undefined ? options.baseIndex : placeholderIds.length;
-  const createdTabs = [];
-  const failed = [];
-  const focusOnSnapshot = !options.keepFocus && options.activateId === undefined;
-
-  // Под заглушку — активная вкладка снимка, иначе фокус окажется не там. Вкладку
-  // контейнера нельзя: контейнер у открытой вкладки не сменить.
-  const reuse = remaining.find((entry) => entry.data.active) || remaining[0];
-  if (placeholderIds.length === 1 && reuse && !isContainerStore(reuse.data.cookieStoreId)) {
-    try {
-      const props = { pinned: !!reuse.data.pinned, active: focusOnSnapshot };
-      if (!looksLikeFreshUrl(reuse.data.url)) props.url = reuse.data.url;
-      await browser.tabs.update(placeholderIds[0], props);
-      createdTabs.push({ id: placeholderIds[0], active: true, reused: true, originalIndex: reuse.originalIndex });
-      remaining = remaining.filter((entry) => entry !== reuse);
-      if (options.baseIndex === undefined) baseIndex = 1;
-    } catch (err) {
-      console.error("[sidebar-tabs] failed to reuse placeholder tab", err);
-    }
-  }
-
-  const results = await Promise.allSettled(
-    remaining.map((entry, j) => createRestoredTab(restoredTabProps(windowId, entry.data, baseIndex + j), entry.data))
-  );
-
-  results.forEach((result, j) => {
-    if (result.status === "fulfilled") {
-      createdTabs.push({ id: result.value.id, active: remaining[j].data.active, originalIndex: remaining[j].originalIndex });
-    } else {
-      failed.push(remaining[j].data.url);
-      console.error("[sidebar-tabs] failed to restore tab", remaining[j].data.url, result.reason);
-    }
-  });
-
-  if (createdTabs.length + (options.existing ? options.existing.length : 0) > 1) {
-    await restoreTabOrder(windowId, tabsData, createdTabs, options.existing);
-  }
-
-  const toActivate =
-    options.activateId !== undefined
-      ? { id: options.activateId }
-      : focusOnSnapshot
-        ? createdTabs.find((t) => t.active) || createdTabs[0]
-        : null;
-  if (toActivate && !toActivate.reused) {
-    try {
-      await browser.tabs.update(toActivate.id, { active: true });
-    } catch (err) {
-      // Все вкладки уже созданы: страдает только фокус.
-      console.error("[sidebar-tabs] failed to activate restored tab", err);
-    }
-  }
-
-  createdTabs.failed = failed;
-  return createdTabs;
-}
-
-// Воссоздаёт группы вкладок в уже восстановленном окне. groupKey, сохранённый
-// в снимке, привязан не к реальному Firefox groupId (тот одноразовый и после
-// перезапуска не значит ничего), а к позиции в winData.groups — здесь он
-// переводится обратно в id только что созданных вкладок.
-async function restoreGroupsInWindow(winData, createdTabs, windowId, existingGroups = new Map()) {
-  if (!winData.groups || winData.groups.length === 0) return;
-  if (typeof browser.tabs.group !== "function") return; // старый Firefox без API групп
-
-  const tabIdsByGroupKey = new Map();
-  for (const t of createdTabs) {
-    const originalTab = winData.tabs[t.originalIndex];
-    if (!originalTab || originalTab.groupKey === undefined) continue;
-    if (!tabIdsByGroupKey.has(originalTab.groupKey)) tabIdsByGroupKey.set(originalTab.groupKey, []);
-    tabIdsByGroupKey.get(originalTab.groupKey).push(t.id);
-  }
-
-  for (const [groupKey, tabIds] of tabIdsByGroupKey) {
-    const meta = winData.groups[groupKey];
-    if (!meta || tabIds.length === 0) continue;
-    try {
-      // Firefox вернул часть группы сам: остальные вкладки идут в неё же, иначе
-      // получились бы две группы с одним названием.
-      if (existingGroups.has(groupKey)) {
-        await browser.tabs.group({ tabIds, groupId: existingGroups.get(groupKey) });
-        continue;
-      }
-      // В createProperties Firefox принимает только windowId — любое другое
-      // поле (title, color) отклоняет весь вызов, и группа не создаётся.
-      // Именно так группы и терялись после перезапуска: название и цвет
-      // ставятся отдельным tabGroups.update уже созданной группе.
-      const groupId = await browser.tabs.group(
-        windowId === undefined ? { tabIds } : { tabIds, createProperties: { windowId } }
-      );
-      const props = {};
-      if (typeof meta.title === "string") props.title = meta.title;
-      if (typeof meta.color === "string") props.color = meta.color;
-      if (meta.collapsed) props.collapsed = true;
-      if (Object.keys(props).length && browser.tabGroups && typeof browser.tabGroups.update === "function") {
-        try {
-          await browser.tabGroups.update(groupId, props);
-        } catch (err) {
-          // Группа уже есть — без названия/цвета лучше, чем без группы.
-          console.error("[sidebar-tabs] failed to set tab group properties", groupKey, err);
-        }
-      }
-    } catch (err) {
-      // Вкладки уже восстановлены и видны пользователю — потерять группировку
-      // для них хуже, чем не полностью, но не потерять само окно из-за этого.
-      console.error("[sidebar-tabs] failed to restore tab group", groupKey, err);
-    }
-  }
-}
-
-// Браузер не перезапускался, а перезапустился только фон расширения (обновление,
-// выключение и включение). id вкладки живёт один запуск, поэтому в этом случае
-// большинство обычных вкладок снимка всё ещё открыто под теми же id. Закреплённые
-// не считаются: Firefox возвращает их первыми, и их id совпадают и после перезапуска.
-function isSameBrowserRun(session, windows) {
-  const open = new Map(windows.flatMap((w) => w.tabs || []).map((t) => [t.id, t.url]));
-  const entries = session.windows.flatMap((w) => w.tabs).filter((t) => !t.pinned && t.tabId !== undefined);
-  if (entries.length === 0) return false;
-  return entries.filter((t) => open.get(t.tabId) === t.url).length * 2 > entries.length;
-}
-
 // При загрузке фона: браузер не перезапускался — ждать нечего, сразу к проверке.
 // Иначе ждём onStartup или срок STARTUP_GATE_MS.
 async function probeSameBrowserRun() {
   try {
     const [stored, windows] = await Promise.all([startupStored, browser.windows.getAll({ populate: true })]);
-    const session = stored && cleanSession(stored[STORAGE_KEY]);
+    if (!stored) return;
+    const { session } = stored;
     // Защищать нечего (новая установка) — ждать тоже нечего.
-    const nothingToProtect = !session && !(await newestBackup());
+    const nothingToProtect = !session && !(await sessionStore.newestBackup());
     if (nothingToProtect || (session && isSameBrowserRun(session, windows))) await checkAndRestoreOnStartup();
   } catch (err) {
     console.error("[sidebar-tabs] same-run probe failed", err);
@@ -1978,181 +1714,26 @@ function normalWindowsOf(windows) {
   return windows.filter((w) => w.type === "normal" && !w.incognito);
 }
 
-// Пустая вкладка, которую не жалко заменить. about:blank в статусе loading —
-// не она: это ссылка, которая вот-вот откроется (см. isTransientTab).
-function isPlaceholderTab(tab) {
-  return !tab.pinned && looksLikeFreshUrl(tab.url) && !isTransientTab(tab);
+function restoreSession(session, initialWindow, otherWindows, options) {
+  return restoreCoordinator.enqueue(() => performRestore(session, initialWindow, otherWindows, options));
 }
 
-function sessionTabKey(tab) {
-  return (tab.pinned ? "p" : "t") + (isContainerStore(tab.cookieStoreId) ? tab.cookieStoreId : "") + "\n" + tab.url;
-}
-
-// Что из снимка уже открыто. Снимок и окна сравниваются как мультимножества:
-// две одинаковые вкладки в снимке требуют двух открытых. Заглушки не считаются.
-//
-// Закреплённые Firefox возвращает при запуске сам, и их адрес в этот момент может
-// ещё не совпасть со снимком (страница не загрузилась, сайт сделал редирект).
-// Поэтому оставшиеся без пары закреплённые снимка засчитываются за оставшиеся
-// закреплённые окна — иначе каждый запуск плодил бы их копии.
-function planRestore(session, openWindows, placeholderWindow) {
-  const open = new Map();
-  let spareOpenPinned = 0;
-  for (const win of openWindows) {
-    for (const tab of win.tabs || []) {
-      if (win === placeholderWindow && isPlaceholderTab(tab)) continue;
-      const key = sessionTabKey(tab);
-      if (!open.has(key)) open.set(key, []);
-      open.get(key).push(tab);
-      if (tab.pinned) spareOpenPinned++;
-    }
-  }
-
-  const plans = session.windows.map(() => ({ skip: new Set(), existing: [], activateId: undefined }));
-  const unmatchedPinned = [];
-  session.windows.forEach((win, w) => {
-    win.tabs.forEach((data, i) => {
-      const same = open.get(sessionTabKey(data));
-      if (same && same.length) {
-        const tab = same.shift();
-        plans[w].skip.add(i);
-        plans[w].existing.push([i, tab.id]);
-        if (data.active) plans[w].activateId = tab.id;
-        if (data.pinned) spareOpenPinned--;
-      } else if (data.pinned) {
-        unmatchedPinned.push([w, i]);
-      }
-    });
-  });
-  for (const [w, i] of unmatchedPinned) {
-    if (spareOpenPinned <= 0) break;
-    plans[w].skip.add(i);
-    spareOpenPinned--;
-  }
-  return plans;
-}
-
-// Браузер открывается на пустой вкладке, а не на одной из сессии: ничего не
-// грузится при запуске, вкладки ждут клика. Заглушка окна становится этой пустой
-// вкладкой в конце окна, а если её нет, создаётся новая.
-async function finishOnBlankTab(windowId, placeholders) {
-  const [blank, ...extra] = placeholders;
-  if (extra.length) await browser.tabs.remove(extra.map((t) => t.id));
-  let tab;
-  if (blank) {
-    await browser.tabs.move(blank.id, { index: -1 });
-    tab = await browser.tabs.update(blank.id, { active: true });
-  } else {
-    tab = await browser.tabs.create({ windowId, active: true });
-  }
-  // Вкладка в конце окна могла прилипнуть к последней группе.
-  if (tab && isGroupedTab(tab) && typeof browser.tabs.ungroup === "function") await browser.tabs.ungroup([tab.id]);
-}
-
-async function restoreWindows(savedSession, initialWindow, otherWindows, report, startOnBlank) {
-  // Активная вкладка снимка при старте не важна: откроется пустая.
-  const session = startOnBlank
-    ? { ...savedSession, windows: savedSession.windows.map((w, i) => (i === 0 ? { ...w, tabs: w.tabs.map((t) => ({ ...t, active: false })) } : w)) }
-    : savedSession;
-  const openWindows = initialWindow ? [initialWindow, ...otherWindows] : otherWindows;
-  const plans = planRestore(session, openWindows, initialWindow);
-  const sessionKeys = new Set(session.windows.flatMap((w) => w.tabs.map(sessionTabKey)));
-  const startPlaceholders = startOnBlank ? (initialWindow.tabs || []).filter(isPlaceholderTab) : [];
-  // Активная вкладка, которой нет в снимке, — это ссылка, с которой запустили
-  // браузер. Её и оставляем на виду, пустая вкладка тогда не нужна.
-  const startedWithLink =
-    !!initialWindow &&
-    (initialWindow.tabs || []).some(
-      (t) => t.active && !t.pinned && !isPlaceholderTab(t) && (isTransientTab(t) || !sessionKeys.has(sessionTabKey(t)))
-    );
-  if (startOnBlank) {
-    // Пустые вкладки вне групп незачем возвращать: их заменяет одна стартовая.
-    session.windows[0].tabs.forEach((t, j) => {
-      if (!t.pinned && t.groupKey === undefined && looksLikeFreshUrl(t.url)) plans[0].skip.add(j);
-    });
-  }
-
-  for (let i = 0; i < session.windows.length; i++) {
-    const winData = session.windows[i];
-    const plan = plans[i];
-    const missing = winData.tabs.filter((_, j) => !plan.skip.has(j));
-    report.total += winData.tabs.length;
-    report.restored += plan.skip.size;
-    if (missing.length === 0) continue;
-
-    const target = i === 0 && initialWindow;
-    // При старте заглушки не занимаем: одна станет стартовой вкладкой.
-    const placeholders = target && !startOnBlank ? (target.tabs || []).filter(isPlaceholderTab) : [];
-    // В окне и так пустая вкладка, а снимок не содержит ничего, кроме пустых.
-    if (target && placeholders.length && missing.every((t) => looksLikeFreshUrl(t.url))) {
-      report.restored += missing.length;
-      continue;
-    }
-
-    // Каждое окно независимо: сбой в одном не обрывает остальные.
-    try {
-      const targetWindow = target || (await browser.windows.create({}));
-      const placeholderIds = target ? placeholders.map((t) => t.id) : (targetWindow.tabs || []).map((t) => t.id);
-      const kept = (targetWindow.tabs || []).filter((t) => !placeholderIds.includes(t.id));
-      const options = { skip: plan.skip, existing: target ? plan.existing : [], baseIndex: (targetWindow.tabs || []).length };
-      if (target && (startOnBlank || startedWithLink)) options.keepFocus = true;
-      else if (plan.activateId !== undefined) options.activateId = plan.activateId;
-
-      const createdTabs = await restoreIntoWindow(targetWindow.id, winData.tabs, placeholderIds, options);
-      report.restored += createdTabs.length;
-      report.failed.push(...createdTabs.failed);
-
-      // Заглушки закрываются, только когда есть что оставить в окне.
-      const idsToClose = placeholderIds.filter((id) => !createdTabs.some((t) => t.reused && t.id === id));
-      if (idsToClose.length > 0 && (createdTabs.length > 0 || kept.length > 0)) {
-        await browser.tabs.remove(idsToClose);
-      }
-
-      const existingGroups = new Map();
-      for (const [index, id] of options.existing) {
-        const groupKey = winData.tabs[index].groupKey;
-        const tab = (targetWindow.tabs || []).find((t) => t.id === id);
-        if (groupKey !== undefined && tab && tab.groupId > -1) existingGroups.set(groupKey, tab.groupId);
-      }
-      await restoreGroupsInWindow(winData, createdTabs, targetWindow.id, existingGroups);
-    } catch (err) {
-      console.error("[sidebar-tabs] failed to restore window", i, err);
-      report.failed.push(...missing.map((t) => t.url));
-    }
-  }
-
-  if (startOnBlank) {
-    try {
-      if (!startedWithLink) await finishOnBlankTab(initialWindow.id, startPlaceholders);
-      else if (startPlaceholders.length) await browser.tabs.remove(startPlaceholders.map((t) => t.id));
-    } catch (err) {
-      console.error("[sidebar-tabs] failed to open start tab", err);
-    }
-  }
-}
-
-// Восстанавливает только то, чего нет среди открытых вкладок, поэтому безопасна
-// при любом состоянии окон: повторный вызов ничего не удвоит. initialWindow —
-// куда вернуть первое окно снимка (null — все в новых окнах). Всегда отчитывается.
-async function restoreSession(session, initialWindow, otherWindows = [], { startOnBlank = false } = {}) {
-  const report = { total: 0, restored: 0, failed: [] };
-  // Снимок, который уже собирается, не должен записаться посреди восстановления.
-  if (saveRunning) await saveRunning.catch(() => {});
-  isRestoring = true;
-  let watchdog = null;
+async function performRestore(session, initialWindow, otherWindows, { startOnBlank = false, protectSource = false } = {}) {
+  const report = { total: countTabs(session.windows), restored: 0, failed: [] };
   try {
-    await Promise.race([
-      restoreWindows(session, initialWindow, otherWindows, report, startOnBlank && !!initialWindow),
-      new Promise((_, reject) => {
-        watchdog = setTimeout(() => reject(new Error("restore timed out")), RESTORE_TIMEOUT_MS);
-      }),
-    ]);
+    await restoreCoordinator.execute(async (signal) => {
+      // Дожидаемся записи, если она уже была отправлена. Новые снимки
+      // пропускаются, пока координатор занят восстановлением.
+      if (saveRunning) await saveRunning;
+      signal.throwIfAborted();
+      if (protectSource) await restoreStep(signal, () => protectRestoreSource(session, "manual"));
+      const windows = otherWindows ?? normalWindowsOf(await restoreStep(signal, () => browser.windows.getAll({ populate: true })))
+        .filter((window) => window.id !== initialWindow?.id);
+      await restoreWindows(session, initialWindow, windows, report, startOnBlank && !!initialWindow, signal);
+    });
   } catch (err) {
     console.error("[sidebar-tabs] restore failed", err);
-    report.error = String(err);
-  } finally {
-    clearTimeout(watchdog);
-    isRestoring = false;
+    return { ...report, failed: [...report.failed], error: String(err) };
   }
   return report;
 }
@@ -2166,26 +1747,34 @@ async function restoreSession(session, initialWindow, otherWindows = [], { start
 // Порядок важен: сначала снимок копируется в резервные копии, затем идёт
 // восстановление и только потом разрешается запись. Что бы ни случилось дальше,
 // сессия, с которой браузер запустился, не потеряется.
-async function checkAndRestoreOnStartup() {
+function checkAndRestoreOnStartup() {
   if (startupChecked) return;
-  startupChecked = true;
+  if (startupCheck) return startupCheck;
+  startupPending = true;
   if (startupGateTimer) clearTimeout(startupGateTimer);
   startupGateTimer = null;
+
+  startupCheck = initializeSession().finally(() => {
+    startupCheck = null;
+  });
+  return startupCheck;
+}
+
+async function initializeSession() {
   try {
     const early = startupStored;
     startupStored = null;
-    const [stored, windows] = await Promise.all([
-      (early && (await early)) || browser.storage.local.get(STORAGE_KEY),
+    const [session, windows] = await Promise.all([
+      readStartupSession(early),
       browser.windows.getAll({ populate: true }),
     ]);
 
-    const session = cleanSession(stored[STORAGE_KEY]) || (await newestBackup());
     const normalWindows = normalWindowsOf(windows);
     // about:sessionrestore: Firefox спрашивает о своей сессии, ответ за пользователем.
     const askingUser = windows.some((w) => (w.tabs || []).some((t) => /^about:(sessionrestore|welcomeback)/.test(t.url || "")));
 
     if (session && !isSameBrowserRun(session, windows)) {
-      await backupSession(session, "startup");
+      await protectRestoreSource(session, "startup");
       if (normalWindows.length && !askingUser) {
         const report = await restoreSession(session, normalWindows[0], normalWindows.slice(1), { startOnBlank: true });
         if (report.failed.length || report.error) await saveRestoreReport(report);
@@ -2193,10 +1782,23 @@ async function checkAndRestoreOnStartup() {
     }
   } catch (err) {
     console.error("[sidebar-tabs] auto-restore check failed", err);
+    // Ошибка чтения оставляет запись закрытой. После быстрых повторов
+    // периодическое сохранение запустит проверку ещё раз.
+    if (++startupAttempts <= SAVE_RETRY_MAX) {
+      startupGateTimer = setTimeout(checkAndRestoreOnStartup, SAVE_RETRY_MS);
+    }
+    return;
   }
 
+  startupChecked = true;
   startupPending = false;
   runSave();
+}
+
+async function readStartupSession(early) {
+  const stored = await early;
+  const current = stored ? stored.session : await sessionStore.readCurrent();
+  return current || sessionStore.newestBackup();
 }
 
 browser.runtime.onStartup.addListener(checkAndRestoreOnStartup);
@@ -2267,7 +1869,7 @@ if (typeof module !== "undefined" && module.exports) {
     NO_FRAME,
     _getMediaSessions: () => mediaSessions,
     _getFavicons: () => favicons,
-    _getIsRestoring: () => isRestoring,
+    _getIsRestoring: isRestoring,
     _getLastSavedSerialized: () => lastSavedSerialized,
     SAVE_RETRY_MS,
     SAVE_RETRY_MAX,
@@ -2299,13 +1901,15 @@ if (typeof module !== "undefined" && module.exports) {
       }
       ruleMatches.clear();
       ruleQueue = Promise.resolve();
-      isRestoring = false;
       startupPending = false;
       startupChecked = false;
+      startupAttempts = 0;
+      sessionBackupPending = null;
       if (startupGateTimer) clearTimeout(startupGateTimer);
       startupGateTimer = null;
       lastBackupSerialized = null;
       lastSavedSerialized = null;
+      lastInterruptedSerialized = null;
       pendingSince = null;
       favicons = new Map();
       tabVolumes.clear();
