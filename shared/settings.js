@@ -45,6 +45,8 @@
     autoDiscardMinutes: 30,
     // Свои цвета панели и настроек: "#rrggbb" или "" — как в теме Firefox.
     colors: Object.freeze({ bg: "", fg: "", accent: "" }),
+    // Картинка на фоне панели; сама картинка лежит отдельно (BACKGROUND_IMAGE_KEY).
+    background: Object.freeze({ opacity: 35, blur: 0, brightness: 100, saturate: 100, zoom: 100, x: 50, y: 50 }),
     // Правила автогруппировки: [{ pattern, group, color }].
     groupRules: Object.freeze([]),
   });
@@ -86,6 +88,42 @@
     return { pattern, group, color };
   }
 
+  // Пределы ползунков фона: [минимум, максимум].
+  const BACKGROUND_LIMITS = Object.freeze({
+    opacity: [5, 100],
+    blur: [0, 40],
+    brightness: [30, 150],
+    saturate: [0, 200],
+    zoom: [100, 300],
+    x: [0, 100],
+    y: [0, 100],
+  });
+
+  function normalizeBackground(raw) {
+    const out = {};
+    for (const [key, [min, max]] of Object.entries(BACKGROUND_LIMITS)) {
+      const value = raw && raw[key];
+      out[key] = Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : DEFAULTS.background[key];
+    }
+    return out;
+  }
+
+  // Один и тот же вид у панели и у предпросмотра в настройках. Размытие тянет края
+  // к прозрачности, поэтому слой шире своего блока на запас размытия.
+  function backgroundStyle(bg) {
+    const margin = bg.blur * 2;
+    return {
+      opacity: String(bg.opacity / 100),
+      inset: `-${margin}px`,
+      filter: bg.blur || bg.brightness !== 100 || bg.saturate !== 100
+        ? `blur(${bg.blur}px) brightness(${bg.brightness}%) saturate(${bg.saturate}%)`
+        : "none",
+      backgroundPosition: `${bg.x}% ${bg.y}%`,
+      transformOrigin: `${bg.x}% ${bg.y}%`,
+      transform: bg.zoom === 100 ? "none" : `scale(${bg.zoom / 100})`,
+    };
+  }
+
   function normalizeSettings(raw) {
     const s = raw && typeof raw === "object" ? raw : {};
     const bool = (key) => (typeof s[key] === "boolean" ? s[key] : DEFAULTS[key]);
@@ -102,6 +140,7 @@
         ? s.autoDiscardMinutes
         : DEFAULTS.autoDiscardMinutes,
       colors: Object.fromEntries(COLOR_KEYS.map((k) => [k, hexColor(s.colors && s.colors[k])])),
+      background: normalizeBackground(s.background),
       groupRules: Array.isArray(s.groupRules) ? s.groupRules.map(normalizeRule).filter(Boolean).slice(0, MAX_RULES) : [],
     };
   }
@@ -331,6 +370,9 @@
   }
 
   const api = {
+    BACKGROUND_IMAGE_KEY: "panelBackgroundImage",
+    BACKGROUND_LIMITS,
+    backgroundStyle,
     SETTINGS_KEY,
     GROUP_COLORS,
     CLOSED_COUNTS,

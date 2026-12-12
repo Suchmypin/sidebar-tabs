@@ -28,6 +28,7 @@
     }
     state.settings = SidebarSettings.normalizeSettings(stored[SidebarSettings.SETTINGS_KEY]);
     loadPlugins().catch(report);
+    loadPanelBackground().catch(report);
     listenSettings();
     listenShortcuts();
     listenContainers();

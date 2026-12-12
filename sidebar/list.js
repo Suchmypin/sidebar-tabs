@@ -402,6 +402,8 @@ function setColorVar(el, color) {
   else el.style.removeProperty("--gc");
 }
 
+const $folderTemplate = document.getElementById("folder-tpl");
+
 function makeGroup(key) {
   const el = document.createElement("div");
   el.dataset.key = key;
@@ -409,8 +411,7 @@ function makeGroup(key) {
   el.draggable = true;
   el._v = {};
 
-  const chev = document.createElement("span");
-  chev.className = "chev";
+  const folder = $folderTemplate.content.firstElementChild.cloneNode(true);
   const title = document.createElement("span");
   title.className = "gtitle";
   const count = document.createElement("span");
@@ -420,7 +421,7 @@ function makeGroup(key) {
   add.title = "Новая вкладка в группе";
   add.dataset.icon = "plus";
 
-  el.append(chev, title, count, add);
+  el.append(folder, title, count, add);
   // Ссылки, а не children[i]: поле переименования встаёт перед названием.
   el._title = title;
   el._count = count;

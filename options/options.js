@@ -421,14 +421,14 @@ async function renderShortcuts() {
     clear.type = "button";
     clear.className = "icon-btn";
     clear.dataset.act = "clear";
-    clear.textContent = "✕";
+    clear.dataset.icon = "x";
     clear.title = "Убрать сочетание";
     clear.disabled = !c.shortcut;
     const reset = document.createElement("button");
     reset.type = "button";
     reset.className = "icon-btn";
     reset.dataset.act = "reset";
-    reset.textContent = "↺";
+    reset.dataset.icon = "rotate-ccw";
     reset.title = "Вернуть сочетание по умолчанию";
     tools.append(clear, reset);
 
@@ -528,6 +528,123 @@ const $openShortcuts = document.getElementById("open-shortcuts");
 if (browser.commands && typeof browser.commands.openShortcutSettings === "function") {
   document.getElementById("shortcuts-more").hidden = false;
   $openShortcuts.addEventListener("click", () => browser.commands.openShortcutSettings().catch(report));
+}
+
+// ---------------------------------------------------------------- фон панели
+//
+// Настройки вида лежат в settings.background, картинка — отдельным ключом:
+// ползунки пишутся часто и не должны каждый раз перезаписывать её.
+
+const BG_SLIDERS = [
+  ["opacity", "Непрозрачность", "%"],
+  ["blur", "Размытие", " px"],
+  ["brightness", "Яркость", "%"],
+  ["saturate", "Насыщенность", "%"],
+  ["zoom", "Масштаб", "%"],
+  ["x", "По горизонтали", "%"],
+  ["y", "По вертикали", "%"],
+];
+const BG_MAX_SIDE = 1600;
+const BG_QUALITY = 0.85;
+const $bgPreview = document.getElementById("bg-preview-image");
+const $bgStatus = document.getElementById("bg-status");
+
+function applyBackgroundPreview() {
+  Object.assign($bgPreview.style, S.backgroundStyle(settings.background));
+}
+
+function renderBackgroundSliders() {
+  const box = document.getElementById("bg-sliders");
+  box.replaceChildren(
+    ...BG_SLIDERS.map(([key, label, unit]) => {
+      const [min, max] = S.BACKGROUND_LIMITS[key];
+      const row = document.createElement("label");
+      row.className = "bg-slider";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = min;
+      input.max = max;
+      input.value = settings.background[key];
+      input.dataset.bg = key;
+      const value = document.createElement("output");
+      value.textContent = settings.background[key] + unit;
+      input.addEventListener("input", () => {
+        settings.background = { ...settings.background, [key]: Number(input.value) };
+        value.textContent = input.value + unit;
+        applyBackgroundPreview();
+        saveSoon();
+      });
+      row.append(name, input, value);
+      return row;
+    })
+  );
+  applyBackgroundPreview();
+}
+
+function showBackgroundImage(dataUrl) {
+  const has = typeof dataUrl === "string" && dataUrl.startsWith("data:image/");
+  $bgPreview.style.backgroundImage = has ? `url("${dataUrl}")` : "";
+  document.getElementById("bg-preview-empty").hidden = has;
+  document.getElementById("bg-remove").disabled = !has;
+}
+
+// Файл → уменьшенная картинка в webp: панель открывается часто, а большой файл
+// замедлил бы и её, и чтение хранилища.
+async function fileToBackground(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    // У SVG без размеров ширина и высота могут быть нулевыми.
+    const width = img.naturalWidth || BG_MAX_SIDE;
+    const height = img.naturalHeight || BG_MAX_SIDE;
+    const scale = Math.min(1, BG_MAX_SIDE / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/webp", BG_QUALITY);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function pickBackgroundFile(file) {
+  $bgStatus.textContent = "…";
+  try {
+    const dataUrl = await fileToBackground(file);
+    await browser.storage.local.set({ [S.BACKGROUND_IMAGE_KEY]: dataUrl });
+    showBackgroundImage(dataUrl);
+    $bgStatus.textContent = "";
+  } catch (err) {
+    report(err);
+    $bgStatus.textContent = "Не удалось открыть этот файл как картинку.";
+  }
+}
+
+async function removeBackground() {
+  await browser.storage.local.remove(S.BACKGROUND_IMAGE_KEY);
+  showBackgroundImage("");
+}
+
+document.getElementById("bg-file").addEventListener("change", (e) => {
+  const [file] = e.target.files;
+  e.target.value = "";
+  if (file) pickBackgroundFile(file);
+});
+document.getElementById("bg-remove").addEventListener("click", () => removeBackground().catch(report));
+document.getElementById("bg-reset").addEventListener("click", () => {
+  settings.background = { ...S.normalizeSettings(null).background };
+  renderBackgroundSliders();
+  save();
+});
+
+async function renderBackground() {
+  renderBackgroundSliders();
+  showBackgroundImage((await browser.storage.local.get(S.BACKGROUND_IMAGE_KEY))[S.BACKGROUND_IMAGE_KEY]);
 }
 
 // ---------------------------------------------------------------- резервные копии
@@ -635,7 +752,7 @@ async function checkContainers() {
     renderColors();
     renderToggles();
     renderRules();
-    await Promise.all([renderShortcuts(), checkContainers(), renderPlugins(), renderBackups()]);
+    await Promise.all([renderShortcuts(), checkContainers(), renderPlugins(), renderBackups(), renderBackground()]);
   } catch (err) {
     report(err);
   }
