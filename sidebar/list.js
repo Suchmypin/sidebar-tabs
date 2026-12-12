@@ -211,6 +211,7 @@ function render() {
   reconcile($pinned, pinEntries, makePin, updatePin, pinFlip);
   $pinned.hidden = pinned.length === 0;
   reconcile($rows, entries, makeRow, updateRow, rowFlip);
+  updateGroupRails(entries);
   finishFlip(pinFlip);
   finishFlip(rowFlip);
 
@@ -236,6 +237,47 @@ function makeRow(key) {
 
 function updateRow(el, row) {
   ROW_UPDATERS[el.dataset.key[0]](el, row);
+}
+
+function railCount(row) {
+  if (!row || row.groupId === NO_GROUP) return 0;
+  return row.depth + Number(row.kind === "tab");
+}
+
+function updateGroupRails(entries) {
+  const ancestors = [];
+  for (let index = 0; index < entries.length; index++) {
+    const [key, row] = entries[index];
+    const count = railCount(row);
+    ancestors.length = count;
+    const previous = entries[index - 1]?.[1];
+    const nextCount = railCount(entries[index + 1]?.[1]);
+    const start = previous?.kind === "group" ? previous.depth : -1;
+    const el = els.get(key);
+    const signature = count ? `${ancestors.join(",")}/${start}/${Math.min(count, nextCount)}` : "";
+    if (setIfChanged(el, "rails", signature)) {
+      el._rails?.remove();
+      el._rails = null;
+      if (count) {
+        const decoration = document.createElement("span");
+        decoration.className = "group-rails";
+        decoration.setAttribute("aria-hidden", "true");
+        for (const [level, color] of ancestors.entries()) {
+          const rail = document.createElement("span");
+          rail.className = "group-rail";
+          rail.classList.toggle("root", level === 0);
+          rail.classList.toggle("start", level === start);
+          rail.classList.toggle("end", level >= nextCount);
+          rail.style.setProperty("--rail-level", level);
+          setColorVar(rail, color);
+          decoration.append(rail);
+        }
+        el.append(decoration);
+        el._rails = decoration;
+      }
+    }
+    if (row.kind === "group") ancestors.push(groupColor(row.group));
+  }
 }
 
 function setIcon(img, url) {
@@ -384,9 +426,6 @@ function updateTab(el, row) {
   if (setIfChanged(el, "audioShown", shown)) audioEl.classList.toggle("shown", shown);
   if (setIfChanged(el, "audible", !!tab.audible)) audioEl.classList.toggle("playing", !!tab.audible);
   updateVolumeControl(audioEl, tab.id, true);
-
-  const color = inGroup ? groupColor(state.groups.get(row.groupId)) : "";
-  if (setIfChanged(el, "color", color)) setColorVar(el, color);
 }
 
 function volumeIcon(volume) {

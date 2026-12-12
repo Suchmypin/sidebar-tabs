@@ -1222,10 +1222,15 @@ scenario("перезапуск: подгруппы создаются через
   const childTab = (await cmd("tabsAll")).find((tab) => tab.groupId === child);
   check((await cmd("uiDrag", { from: header(leaf), to: `[data-key="t${childTab.id}"]`, position: 0.1 })).includes("drop-before"),
     "показано место подгруппы перед вкладкой", null);
+  const railSelector = `${header(leaf)} .group-rail`;
+  await waitCmd("у заголовка третьего уровня видны обе родительские линии", "uiQuery",
+    { selector: railSelector, geometry: true }, (rows) => rows.length === 2 && rows[0].rect.right < rows[1].rect.left);
   await cmd("activate", { tabId: rootTab });
   await cmd("uiActivate");
   await cmd("uiClick", { selector: header(root), detail: 1 });
   await waitCmd("сворачивание прячет подгруппы", "uiQuery", { selector: header(leaf) }, (rows) => !rows.length);
+  await waitCmd("линии свёрнутой ветки исчезли", "uiQuery", { selector: "#rows .group-rail" }, (rows) =>
+    rows.length === 0 || (rows.length === 1 && rows[0].cls.includes("start end")));
   await cmd("uiClick", { selector: header(root), detail: 1 });
   await waitCmd("разворачивание возвращает подгруппы", "uiQuery", { selector: header(leaf) }, (rows) => rows.length === 1);
 
@@ -1304,6 +1309,19 @@ scenario("перетаскивание: вкладки создают подгр
   const [before, after] = (await cmd("tabsAll")).filter((entry) => entry.groupId === parent).sort((a, b) => a.index - b.index);
   check((await drag(group(child), tab(after.id), 0.1)).includes("drop-before"), "линия между вкладками видна", null);
   await visible(`${tab(before.id)} + ${group(child)} + ${tab(first)} + ${tab(second)} + ${tab(after.id)}, ${tab(before.id)} + ${group(child)} + ${tab(second)} + ${tab(first)} + ${tab(after.id)}`);
+  const branch = [tab(before.id), group(child), tab(first), tab(second), tab(after.id)];
+  const continuous = (rows) => rows.every(({ rect }, index) => {
+    const previous = rows[index - 1]?.rect;
+    return rect.width > 0 && rect.height > 0 &&
+      (!previous || (Math.abs(rect.left - previous.left) < 0.1 && Math.abs(rect.top - previous.bottom) < 0.1));
+  });
+  const rootRails = await waitCmd("линия родителя непрерывна до вкладки после подгруппы", "uiQuery",
+    { selector: branch.map((selector) => selector + " .group-rail.root").join(", "), geometry: true },
+    (rows) => rows.length === 5 && continuous(rows) && rows[4].cls.includes("end"));
+  await waitCmd("линия подгруппы тоньше, правее и заканчивается на её вкладках", "uiQuery",
+    { selector: branch.map((selector) => selector + " .group-rail:not(.root)").join(", "), geometry: true },
+    (rows) => rows.length === 2 && continuous(rows) && rows[0].rect.width < rootRails[0].rect.width &&
+      rows[0].rect.left > rootRails[0].rect.right && rows[1].cls.includes("end"));
   const treeOrder = (keys) => waitCmd("вкладки и подгруппа заняли нужный порядок", "uiQuery",
     { selector: `${tab(before.id)}, ${tab(after.id)}, ${group(child)}` },
     (rows) => rows.map((row) => row.data.key).join() === keys.join());

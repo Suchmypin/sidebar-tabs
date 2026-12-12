@@ -172,6 +172,7 @@
           text: el.textContent,
           title: el.title,
           data: { ...el.dataset },
+          ...(cmd.geometry && { rect: el.getBoundingClientRect().toJSON() }),
         }));
       }
       case "uiCall": {
