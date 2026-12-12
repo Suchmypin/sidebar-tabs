@@ -458,6 +458,31 @@ scenario("панель: прокрутка плеера плавно смеши�
   for (const tab of [first, second, third]) await cmd("close", { tabId: tab });
 }, { needsAudible: true });
 
+scenario("панель: барабан переключается с оставшегося на паузе трека на новый плеер", async () => {
+  await ensurePanel();
+  const old = await openPage("player", "mode=detached&meta=1&handlers=1");
+  const row = await waitFor("старый трек играет", (state) => rowOf(state, old)?.playing && rowOf(state, old));
+  await cmd("control", { tabId: old, frameId: row.frameId, action: "toggle" });
+  await waitFor("старый трек остался на паузе", (state) => rowOf(state, old)?.playing === false);
+  await cmd("uiActivate");
+  await waitUi("старый трек в центре", (rows) => rows.some((r) => r.tab === old && r.center && r.playIcon === "play"));
+
+  const fresh = await openPage("player", "mode=detached&meta=1&handlers=1");
+  await waitFor("новый трек играет", (state) => rowOf(state, fresh)?.playing);
+  await cmd("uiActivate");
+  const centered = (rows, tab) => rows.filter((r) => r.center).length === 1 && rows.some((r) => r.center && r.tab === tab);
+  await waitUi("новый трек занял центр", (rows) => rows.length === 2 && centered(rows, fresh));
+  await waitCmd("барабан закончил поворот", "uiQuery", { selector: "#player" }, ([player]) =>
+    player.cls.includes("wheel") && !player.cls.includes("spinning"));
+
+  await cmd("uiWheel", { selector: "#player-list", deltaY: 60 });
+  await waitUi("колесо вернуло старый трек в центр", (rows) => centered(rows, old));
+  await cmd("uiWheel", { selector: "#player-list", deltaY: -60 });
+  await waitUi("колесо снова выбрало новый трек", (rows) => centered(rows, fresh));
+  await cmd("close", { tabId: fresh });
+  await cmd("close", { tabId: old });
+});
+
 scenario("панель: сайт проигнорировал паузу — значок возвращается к правде", async () => {
   await ensurePanel();
   const tab = await openPage("player", "mode=detached&meta=1&handlers=1&ignore=1");
