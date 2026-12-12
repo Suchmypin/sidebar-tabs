@@ -70,6 +70,11 @@
       return this.x;
     }
 
+    shift(offset) {
+      this.x += offset;
+      this.target += offset;
+    }
+
     // Сразу в value, без движения.
     jump(value) {
       this.stop();
