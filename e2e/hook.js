@@ -86,10 +86,16 @@
       // --- настоящая панель: открывается в отдельном окне (в фоновой
       // вкладке requestAnimationFrame не работает — панель бы не рисовалась).
       case "uiOpen": {
-        const win = await browser.windows.create({ url: browser.runtime.getURL("sidebar/sidebar.html") });
+        const url = browser.runtime.getURL("sidebar/sidebar.html");
+        let windowId = cmd.windowId;
+        if (windowId === undefined) windowId = (await browser.windows.create({ url })).id;
+        else {
+          await browser.windows.update(windowId, { focused: true });
+          await browser.tabs.create({ windowId, url, active: true });
+        }
         for (let i = 0; i < 100 && !panel(); i++) await new Promise((r) => setTimeout(r, 50));
         if (!panel()) throw new Error("панель не открылась");
-        return win.id;
+        return windowId;
       }
       case "uiPlayer":
         return [...panel().document.querySelectorAll("#player-list .pr")].map((el) => ({
@@ -131,9 +137,11 @@
         };
       }
       case "uiClick": {
-        const el = panel().document.querySelector(cmd.selector);
+        const view = panel();
+        const el = view.document.querySelector(cmd.selector);
         if (!el) throw new Error("нет элемента " + cmd.selector);
-        el.click();
+        if (cmd.detail) el.dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true, detail: cmd.detail }));
+        else el.click();
         return true;
       }
       case "uiWheel": {
@@ -229,6 +237,22 @@
         item.click();
         return true;
       }
+      case "uiContext": {
+        const view = panel();
+        const el = view.document.querySelector(cmd.selector);
+        const rect = el.getBoundingClientRect();
+        el.dispatchEvent(new view.MouseEvent("contextmenu", {
+          bubbles: true, cancelable: true, clientX: rect.left + 12, clientY: rect.top + 10,
+        }));
+        return true;
+      }
+      case "uiRenameGroup": {
+        const view = panel();
+        const input = view.document.querySelector(`[data-gid="${cmd.groupId}"] .rename`);
+        input.value = cmd.title;
+        input.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        return true;
+      }
       case "setSettings":
         await browser.storage.local.set({ settings: cmd.settings });
         return true;
@@ -267,6 +291,7 @@
           url: t.url,
           index: t.index,
           windowId: t.windowId,
+          groupId: t.groupId,
           pinned: t.pinned,
           active: t.active,
           discarded: t.discarded,
@@ -276,6 +301,8 @@
       }
       case "listBackups":
         return listBackups();
+      case "groupLinks":
+        return [...(await groupHierarchy.get())];
       case "restoreBackupTwice":
         return Promise.all([restoreBackup(cmd.key), restoreBackup(cmd.key)]);
       case "storage":

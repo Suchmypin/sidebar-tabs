@@ -720,6 +720,10 @@ function groupMenu(gid) {
     { swatches: true, current: groupColor(g), pick: (color) => run(browser.tabGroups.update(gid, { color })) },
     { label: g.collapsed ? "Развернуть" : "Свернуть", action: () => browser.tabGroups.update(gid, { collapsed: !g.collapsed }) },
     { label: "Новая вкладка в группе", action: () => newTabInGroup(gid) },
+    { label: "Создать подгруппу", action: () => newSubgroup(gid) },
+    ...(state.groups.has(state.groupParents.get(gid))
+      ? [{ label: "Переместить на уровень выше", action: () => browser.runtime.sendMessage({ type: "promoteSubgroup", groupId: gid }) }]
+      : []),
     ...(canUseContainers()
       ? [{ label: "Новая вкладка в группе в контейнере", submenu: () => containerItems((store) => newTabInGroup(gid, { cookieStoreId: store })) }]
       : []),

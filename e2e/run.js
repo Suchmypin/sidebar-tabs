@@ -1192,6 +1192,85 @@ scenario("перезапуск: параллельный ручной возвр
   await cmd("close", { tabId: otherPin });
 });
 
+scenario("перезапуск: подгруппы создаются через меню и возвращаются из копии", async () => {
+  await cmd("soloWindow");
+  panelOpened = false;
+  const panelWindow = await cmd("uiOpen");
+  panelOpened = true;
+  const titles = ["Проект", "Раздел", "Задача"];
+  const urls = titles.map((_, i) => page("blank", "nested=" + i));
+  const rootTab = await cmd("open", { url: urls[0], windowId: panelWindow, active: false });
+  const root = await cmd("groupTabs", { tabIds: [rootTab], title: titles[0] });
+  const header = (gid) => `[data-gid="${gid}"]`;
+  const create = async (parent, depth) => {
+    await cmd("uiActivate");
+    await waitCmd("родитель в панели", "uiQuery", { selector: header(parent) }, (rows) => rows.length === 1);
+    await cmd("uiContext", { selector: header(parent) });
+    await cmd("uiMenuClick", { label: "Создать подгруппу" });
+    await cmd("uiActivate");
+    const matches = await waitCmd("новая подгруппа доступна для переименования", "uiQuery",
+      { selector: `.group[data-depth="${depth}"]:has(.rename)` }, (rows) => rows.length === 1);
+    const gid = Number(matches[0].data.gid);
+    await cmd("uiRenameGroup", { groupId: gid, title: titles[depth] });
+    const tabs = await cmd("tabsAll");
+    const created = tabs.find((tab) => tab.groupId === gid);
+    await cmd("navigate", { tabId: created.id, url: urls[depth] });
+    return gid;
+  };
+  const child = await create(root, 1);
+  const leaf = await create(child, 2);
+  await cmd("activate", { tabId: rootTab });
+  await cmd("uiActivate");
+  await cmd("uiClick", { selector: header(root), detail: 1 });
+  await waitCmd("сворачивание прячет подгруппы", "uiQuery", { selector: header(leaf) }, (rows) => !rows.length);
+  await cmd("uiClick", { selector: header(root), detail: 1 });
+  await waitCmd("разворачивание возвращает подгруппы", "uiQuery", { selector: header(leaf) }, (rows) => rows.length === 1);
+
+  const savedTree = (session) => session?.windows.some((win) => titles.every((title, depth) => {
+    const group = win.groups.find((entry) => entry.title === title);
+    return group && (depth === 0 ? group.parentKey === undefined : win.groups[group.parentKey]?.title === titles[depth - 1]);
+  }));
+  await waitCmd("дерево записано в снимок", "storage", { key: "lastSession" }, (session) =>
+    savedTree(session) && session.windows.some((win) => win.groups.some((group) => group.title === titles[0] && !group.collapsed)));
+  await restartFirefox("close");
+  const treeTabs = async () => {
+    const tabs = await waitCmd("все вкладки дерева открыты", "tabsAll", {}, (all) =>
+      urls.every((url) => all.some((tab) => tab.url === url && tab.groupId > -1)), 25000);
+    return urls.map((url) => tabs.find((tab) => tab.url === url));
+  };
+  const checkLinks = (tabs) => waitCmd("связи привязаны к текущим группам", "groupLinks", {}, (links) =>
+    tabs.slice(1).every((tab, i) => links.some(([id, parent]) => id === tab.groupId && parent === tabs[i].groupId)));
+  const restored = await treeTabs();
+  await checkLinks(restored);
+
+  const { backups } = await cmd("listBackups");
+  let backupKey;
+  for (const backup of backups.filter((entry) => entry.reason === "startup")) {
+    if (savedTree(await cmd("storage", { key: backup.key }))) {
+      backupKey = backup.key;
+      break;
+    }
+  }
+  check(backupKey, "найдена резервная копия дерева", backups);
+  for (const tab of restored) await cmd("close", { tabId: tab.id });
+  await cmd("restoreBackupTwice", { key: backupKey });
+  const returned = await treeTabs();
+  await checkLinks(returned);
+  await waitCmd("ручной возврат сохранил дерево", "storage", { key: "lastSession" }, savedTree);
+
+  const returnedLeaf = returned[2].groupId;
+  await cmd("uiOpen", { windowId: returned[2].windowId });
+  panelOpened = true;
+  await waitCmd("восстановленная подгруппа видна на втором уровне", "uiQuery",
+    { selector: `${header(returnedLeaf)}[data-depth="2"]` }, (rows) => rows.length === 1).catch(async (err) => {
+    throw new Error(err.message + "\n    видимые группы: " + JSON.stringify(await cmd("uiQuery", { selector: ".group" })));
+  });
+  await cmd("uiContext", { selector: header(returnedLeaf) });
+  await cmd("uiMenuClick", { label: "Переместить на уровень выше" });
+  await waitCmd("подгруппа поднялась на один уровень", "uiQuery",
+    { selector: `${header(returnedLeaf)}[data-depth="1"]` }, (rows) => rows.length === 1);
+});
+
 // После перезапусков: сценарий открывает своё окно, панель здесь уже не нужна.
 scenario("закрыли все обычные вкладки: остаётся не закреплённая, а новая пустая вкладка", async () => {
   const windowId = await cmd("openWindow", { url: page("blank", "only=pin") });

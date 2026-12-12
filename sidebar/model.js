@@ -4,9 +4,8 @@
  * Чистая логика боковой панели — без DOM и без browser.*, чтобы её можно было
  * покрыть юнит-тестами в node. sidebar.js только исполняет то, что решено здесь.
  *
- * Группы — нативные группы Firefox (tabs.group / tabGroups). Своих групп нет
- * намеренно: так панель и встроенная полоса вкладок всегда показывают одно и
- * то же, а сохранение/восстановление групп уже умеет background.js.
+ * Каждая группа остаётся нативной группой Firefox. Связи между группами
+ * задают вложенность, которую рисует боковая панель.
  */
 
 const NO_GROUP = -1;
@@ -19,41 +18,63 @@ function isGrouped(tab) {
   return tab.groupId !== undefined && tab.groupId !== NO_GROUP;
 }
 
-// Превращает вкладки окна в то, что рисует панель:
-//   pinned — закреплённые вкладки (компактная сетка иконок сверху, групп у них не бывает);
-//   rows   — плоский список строк: заголовок группы, затем её вкладки.
-// Вкладки одной группы в Firefox всегда идут подряд, поэтому заголовок
-// вставляется при смене groupId. Свёрнутая группа прячет свои вкладки, кроме
-// активной — так же ведёт себя встроенная полоса вкладок.
-function buildLayout(tabs, groupsById) {
-  const sorted = tabs.filter((t) => !t.hidden).sort((a, b) => a.index - b.index);
+const LayoutGroupTree = typeof module !== "undefined" && module.exports ? require("../shared/group-tree.js") : SidebarGroupTree;
+
+// Нативные группы идут в порядке вкладок Firefox. Вложенные группы
+// рисуются после вкладок родителя, в том же порядке среди соседей.
+function buildLayout(tabs, groupsById, parents = new Map()) {
+  const sorted = tabs.filter((tab) => !tab.hidden).sort((a, b) => a.index - b.index);
   const pinned = [];
-  const rows = [];
-  let currentHeader = null;
+  const roots = [];
+  const nodes = new Map();
 
   for (const tab of sorted) {
     if (tab.pinned) {
       pinned.push(tab);
+    } else if (!isGrouped(tab)) {
+      roots.push({ kind: "tab", tab, groupId: NO_GROUP });
+    } else {
+      let node = nodes.get(tab.groupId);
+      if (!node) {
+        const group = groupsById.get(tab.groupId) || { id: tab.groupId, title: "", color: "grey", collapsed: false };
+        node = { kind: "group", group, tabs: [], children: [], active: false };
+        nodes.set(group.id, node);
+        roots.push(node);
+      }
+      node.tabs.push(tab);
+    }
+  }
+
+  const links = LayoutGroupTree.groupParents(parents, nodes);
+  for (const node of nodes.values()) {
+    const parent = links.get(node.group.id);
+    if (parent !== undefined) nodes.get(parent).children.push(node);
+    if (node.tabs.some((tab) => tab.active)) {
+      for (let active = node; active && !active.active; active = nodes.get(links.get(active.group.id))) {
+        active.active = true;
+      }
+    }
+  }
+
+  const rows = [];
+  const stack = roots.filter((node) => node.kind === "tab" || !links.has(node.group.id))
+    .reverse().map((node) => ({ node, depth: 0, hidden: false }));
+  while (stack.length) {
+    const { node, depth, hidden } = stack.pop();
+    if (node.kind === "tab") {
+      rows.push(node);
       continue;
     }
-
-    if (!isGrouped(tab)) {
-      currentHeader = null;
-      rows.push({ kind: "tab", tab, groupId: NO_GROUP });
-      continue;
+    if (hidden && !node.active) continue;
+    const { group, tabs: members, children } = node;
+    rows.push({ kind: "group", group, count: members.length, depth });
+    // В свёрнутом дереве оставляем видимой цепочку активной вкладки.
+    const hideChildren = hidden || group.collapsed;
+    for (const tab of members) {
+      if (!hideChildren || tab.active) rows.push({ kind: "tab", tab, groupId: group.id, depth });
     }
-
-    if (!currentHeader || currentHeader.group.id !== tab.groupId) {
-      // Метаданные группы могут ещё не прийти (гонка событий tabs/tabGroups) —
-      // рисуем группу с нейтральными значениями, следующий resync их обновит.
-      const group = groupsById.get(tab.groupId) || { id: tab.groupId, title: "", color: "grey", collapsed: false };
-      currentHeader = { kind: "group", group, count: 0 };
-      rows.push(currentHeader);
-    }
-    currentHeader.count++;
-
-    if (!currentHeader.group.collapsed || tab.active) {
-      rows.push({ kind: "tab", tab, groupId: tab.groupId });
+    for (let i = children.length - 1; i >= 0; i--) {
+      stack.push({ node: children[i], depth: depth + 1, hidden: hideChildren });
     }
   }
 

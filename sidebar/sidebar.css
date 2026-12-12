@@ -9,6 +9,7 @@
 :root {
   --radius: var(--radius-control);
   --row-h: var(--size-tab-row);
+  --subgroup-indent: var(--unit-8);
 }
 
 html,
@@ -292,13 +293,13 @@ button:not(:disabled),
 
 /* Вкладки группы: отступ и цветная линия группы слева. */
 .tab.in-group {
-  margin-left: var(--unit-13);
+  margin-inline-start: calc(var(--unit-13) + min(var(--group-depth, 0), 8) * var(--subgroup-indent));
 }
 
 .tab.in-group::before {
   content: "";
   position: absolute;
-  left: calc(-1 * var(--unit-7));
+  inset-inline-start: calc(-1 * var(--unit-7));
   top: calc(-1 * var(--unit-1));
   bottom: calc(-1 * var(--unit-1));
   width: var(--unit-2);
@@ -595,6 +596,7 @@ button:not(:disabled),
   gap: var(--unit-4);
   padding: 0 var(--unit-2) 0 var(--unit-4);
   margin: var(--unit-4) var(--unit-4) var(--unit-1);
+  margin-inline-start: calc(var(--unit-4) + min(var(--group-depth, 0), 8) * var(--subgroup-indent));
   border-radius: var(--radius);
   transition: background-color var(--motion-hover);
 }

@@ -24,9 +24,13 @@ const SessionStore = inNode ? require("./shared/session-store.js") : globalThis.
 const { STORAGE_KEY, BACKUP_PREFIX, BACKUP_RINGS, RESTORE_REPORT_KEY, cleanSession, countTabs } = SessionStore;
 const sessionStore = SessionStore.createSessionStore(browser.storage.local);
 const { listBackups } = sessionStore;
+const GroupTree = inNode ? require("./shared/group-tree.js") : globalThis.SidebarGroupTree;
+const groupHierarchy = GroupTree.createGroupHierarchy(browser.storage.session, scheduleSave);
 const SessionRestore = inNode ? require("./shared/session-restore.js") : globalThis.SidebarSessionRestore;
 const { createRestoreCoordinator, restoreStep } = SessionRestore;
-const { restoreWindows, restoreIntoWindow, restoreGroupsInWindow } = SessionRestore.createSessionExecutor(browser, sessionPlanner);
+const { restoreWindows, restoreIntoWindow, restoreGroupsInWindow } = SessionRestore.createSessionExecutor(
+  browser, sessionPlanner, restoreGroupParents
+);
 
 // Обычный дебаунс: ждём затишья SAVE_DEBOUNCE_MS после последнего события.
 // SAVE_MAX_WAIT_MS — страховка от сайтов, которые шлют события непрерывно
@@ -152,7 +156,45 @@ async function captureWindow(win) {
       return entry;
     });
 
+  if (groups.length > 1) {
+    const parents = GroupTree.groupParents(await groupHierarchy.get(), groupMetaByFirefoxId);
+    for (const [id, key] of groupKeyByFirefoxId) {
+      let parent = parents.get(id);
+      while (parent !== undefined && !groupKeyByFirefoxId.has(parent)) parent = parents.get(parent);
+      if (parent !== undefined) groups[key].parentKey = groupKeyByFirefoxId.get(parent);
+    }
+  }
+
   return { tabs, groups };
+}
+
+function restoreGroupParents(groups, matched) {
+  const links = GroupTree.savedGroupLinks(groups || [], matched);
+  if (links.length) return groupHierarchy.restore(links);
+}
+
+async function createSubgroup(parentId) {
+  const parent = await browser.tabGroups.get(parentId);
+  const groups = await browser.tabGroups.query({ windowId: parent.windowId });
+  const byId = new Map(groups.map((group) => [group.id, group]));
+  const parents = GroupTree.groupParents(await groupHierarchy.get(), byId);
+  const tab = await browser.tabs.create({ windowId: parent.windowId, active: false });
+  const id = await browser.tabs.group({ tabIds: [tab.id], createProperties: { windowId: parent.windowId } });
+  await groupHierarchy.set(id, parentId);
+  await browser.tabGroups.update(id, { title: "Подгруппа", color: parent.color });
+  for (let ancestor = parentId; ancestor !== undefined; ancestor = parents.get(ancestor)) {
+    if (byId.get(ancestor)?.collapsed) await browser.tabGroups.update(ancestor, { collapsed: false });
+  }
+  await browser.tabs.update(tab.id, { active: true });
+  return id;
+}
+
+async function promoteSubgroup(groupId) {
+  const group = await browser.tabGroups.get(groupId);
+  const groups = await browser.tabGroups.query({ windowId: group.windowId });
+  const parents = GroupTree.groupParents(await groupHierarchy.get(), new Set(groups.map((entry) => entry.id)));
+  const parent = parents.get(groupId);
+  if (parent !== undefined) await groupHierarchy.set(groupId, parents.get(parent));
 }
 
 function sessionWriteMode() {
@@ -497,9 +539,13 @@ browser.windows.onRemoved.addListener(scheduleSave);
 // tabs.*-события — без этих подписок такие изменения попадали бы в снимок
 // только при следующем постороннем изменении вкладок.
 if (browser.tabGroups) {
-  for (const name of ["onCreated", "onUpdated", "onRemoved", "onMoved"]) {
+  for (const name of ["onCreated", "onUpdated", "onMoved"]) {
     if (browser.tabGroups[name]) browser.tabGroups[name].addListener(scheduleSave);
   }
+  browser.tabGroups.onRemoved?.addListener(({ id }) => {
+    scheduleSave();
+    groupHierarchy.remove(id).catch((err) => console.error("[sidebar-tabs] failed to remove group links", err));
+  });
 }
 
 // ---------------------------------------------------------------- громкость вкладок
@@ -1690,6 +1736,8 @@ function patchSettings(patch) {
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== "object") return undefined;
+  if (msg.type === "createSubgroup" && Number.isInteger(msg.groupId)) return createSubgroup(msg.groupId);
+  if (msg.type === "promoteSubgroup" && Number.isInteger(msg.groupId)) return promoteSubgroup(msg.groupId);
   if (msg.type === "patchSettings") return patchSettings(msg.patch);
   if (msg.type === "getVolumes") return Promise.resolve(Object.fromEntries(tabVolumes));
   if (msg.type === "setVolume" && Number.isInteger(msg.tabId)) return setTabVolume(msg.tabId, msg.volume);
@@ -1798,6 +1846,14 @@ async function initializeSession() {
       if (normalWindows.length && !askingUser) {
         const report = await restoreSession(session, normalWindows[0], normalWindows.slice(1), { startOnBlank: true });
         if (report.failed.length || report.error) await saveRestoreReport(report);
+      }
+    } else if (session && !(await groupHierarchy.hasState())) {
+      // После отключения расширения Firefox может оставить нативные группы,
+      // но очистить storage.session. Подвязываем их по сохранённому снимку.
+      const byTabId = new Map(normalWindows.flatMap((win) => (win.tabs || []).map((tab) => [tab.id, { ...tab, windowId: win.id }])));
+      const plans = planRestore(session, normalWindows);
+      for (const [index, win] of session.windows.entries()) {
+        await restoreGroupParents(win.groups, sessionPlanner.matchGroups(win, plans[index].existing, byTabId));
       }
     }
   } catch (err) {

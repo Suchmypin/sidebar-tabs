@@ -48,6 +48,7 @@ const state = {
   incognito: false,
   tabs: new Map(),
   groups: new Map(),
+  groupParents: new Map(),
   selected: new Set(),
   anchorId: null,
   orderedIds: [],
@@ -163,6 +164,13 @@ function ours(windowId) {
   return windowId === state.windowId;
 }
 
+function hasCollapsedAncestor(tab) {
+  for (let group = state.groups.get(tab.groupId); group; group = state.groups.get(state.groupParents.get(group.id))) {
+    if (group.collapsed) return true;
+  }
+  return false;
+}
+
 function listen() {
   const t = browser.tabs;
   t.onCreated.addListener((tab) => ours(tab.windowId) && scheduleResync());
@@ -179,12 +187,17 @@ function listen() {
   t.onActivated.addListener((info) => {
     if (!ours(info.windowId)) return;
     const changed = [];
+    let layoutChanged = false;
     for (const tab of state.tabs.values()) {
       const active = tab.id === info.tabId;
-      if (tab.active !== active) changed.push(tab.id);
+      if (tab.active !== active) {
+        changed.push(tab.id);
+        layoutChanged ||= hasCollapsedAncestor(tab);
+      }
       tab.active = active;
     }
-    scheduleRender(changed);
+    if (layoutChanged) scheduleRender();
+    else scheduleRender(changed);
   });
   t.onUpdated.addListener(
     (tabId, change, tab) => {
@@ -216,7 +229,14 @@ function listen() {
 // ---------------------------------------------------------------- настройки
 
 function listenSettings() {
+  const key = SidebarGroupTree.GROUP_PARENTS_KEY;
+  let hierarchyChanged = false;
   browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "session" && changes[key]) {
+      hierarchyChanged = true;
+      state.groupParents = SidebarGroupTree.readGroupParents(changes[key].newValue);
+      scheduleRender();
+    }
     if (area !== "local") return;
     if (changes[PLUGINS_KEY]) loadPlugins().catch(report);
     if (changes[SidebarSettings.BACKGROUND_IMAGE_KEY]) setPanelBackgroundImage(changes[SidebarSettings.BACKGROUND_IMAGE_KEY].newValue);
@@ -228,6 +248,11 @@ function listenSettings() {
     scheduleRender();
     renderClosed();
   });
+  browser.storage.session?.get(key).then((stored) => {
+    if (hierarchyChanged) return;
+    state.groupParents = SidebarGroupTree.readGroupParents(stored[key]);
+    scheduleRender();
+  }).catch(report);
 }
 
 // ---------------------------------------------------------------- фон панели

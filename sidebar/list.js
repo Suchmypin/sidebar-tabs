@@ -185,7 +185,7 @@ function finishFlip(flip) {
 
 function render() {
   const all = [...state.tabs.values()];
-  const { pinned, rows } = buildLayout(all, state.groups);
+  const { pinned, rows } = buildLayout(all, state.groups, state.groupParents);
 
   state.dups = new Map();
   state.dupsToClose = [];
@@ -347,6 +347,7 @@ function makeTab(key) {
 }
 
 function updateTab(el, row) {
+  if (setIfChanged(el, "depth", String(row.depth || 0))) el.style.setProperty("--group-depth", el._v.depth);
   el._row = row;
   const tab = row.tab;
   const inGroup = row.groupId !== NO_GROUP;
@@ -430,6 +431,10 @@ function makeGroup(key) {
 
 function updateGroup(el, row) {
   const g = row.group;
+  if (setIfChanged(el, "depth", String(row.depth || 0))) {
+    el.style.setProperty("--group-depth", el._v.depth);
+    el.dataset.depth = el._v.depth;
+  }
   if (setIfChanged(el, "cls", g.collapsed ? "group collapsed" : "group")) el.className = el._v.cls;
   if (setIfChanged(el, "title", g.title || "")) el._title.textContent = el._v.title;
   if (setIfChanged(el, "count", String(row.count))) el._count.textContent = el._v.count;
@@ -562,6 +567,11 @@ async function newTabInGroup(gid, props = {}) {
   await browser.tabs.group({ tabIds: [tab.id], groupId: gid });
   // В свёрнутой группе новая активная вкладка была бы не видна.
   if (state.groups.get(gid)?.collapsed) await browser.tabGroups.update(gid, { collapsed: false });
+}
+
+async function newSubgroup(gid) {
+  state.renameGroupId = await browser.runtime.sendMessage({ type: "createSubgroup", groupId: gid });
+  await resync();
 }
 
 // Сворачиваем сразу на экране, не дожидаясь ответа Firefox (его событие

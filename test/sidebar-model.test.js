@@ -66,6 +66,32 @@ test("buildLayout: не мутирует входной массив", () => {
   assert.deepEqual(tabs.map((t) => t.id), [2, 1]);
 });
 
+test("buildLayout: подгруппы идут за родителем, сворачивание оставляет только активную ветку", () => {
+  const tabs = [
+    tab(30, 0, { groupId: 30, active: true }),
+    tab(10, 1, { groupId: 10 }),
+    tab(20, 2, { groupId: 20 }),
+    tab(40, 3, { groupId: 40 }),
+  ];
+  const parents = new Map([[20, 10], [30, 20], [40, 10]]);
+  const native = groups({ id: 10 }, { id: 20 }, { id: 30 }, { id: 40 });
+  assert.deepEqual(shape(buildLayout(tabs, native, parents).rows), ["g10:1", "t10", "g20:1", "t20", "g30:1", "t30", "g40:1", "t40"]);
+  native.get(10).collapsed = true;
+  const { rows } = buildLayout(tabs, native, parents);
+  assert.deepEqual(shape(rows), ["g10:1", "g20:1", "g30:1", "t30"]);
+  assert.deepEqual(rows.map((row) => row.depth), [0, 1, 2, 2]);
+});
+
+test("иерархия групп запрещает цикл и поднимает детей исчезнувшей группы", async () => {
+  const { createGroupHierarchy } = require("../shared/group-tree.js");
+  const tree = createGroupHierarchy(null, () => {});
+  await tree.set(2, 1);
+  await tree.set(3, 2);
+  await assert.rejects(() => tree.set(1, 3), /вложена в свою подгруппу/);
+  await tree.remove(2);
+  assert.deepEqual([...(await tree.get())], [[3, 1]]);
+});
+
 // ---------------------------------------------------------------- planDrop
 
 test("planDrop: бросок на середину вкладки вне группы создаёт новую группу с ней", () => {
