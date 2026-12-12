@@ -409,6 +409,55 @@ scenario("панель: кнопка паузы в строке реально �
   await cmd("close", { tabId: tab });
 });
 
+scenario("панель: эквалайзер следует за слышимым звуком, паузой и отключением звука", async () => {
+  await ensurePanel();
+  const tab = await openPage("player", "mode=detached&meta=1&handlers=1");
+  await waitFor("вкладка звучит", (state) => rowOf(state, tab)?.audible);
+  await cmd("uiActivate");
+  const visible = (rows) => rows.find((row) => row.tab === tab)?.equalizer === true;
+  const hidden = (rows) => rows.find((row) => row.tab === tab)?.equalizer === false;
+  await waitUi("звук слышен", visible);
+  await cmd("page", { tabId: tab, fn: "mute" });
+  await waitUi("строка играет без звука", (rows) => hidden(rows) && rows.find((row) => row.tab === tab).playIcon === "pause");
+  await cmd("page", { tabId: tab, fn: "unmute" });
+  await waitUi("звук вернулся", visible);
+  await cmd("mute", { tabId: tab, muted: true });
+  await waitUi("вкладка заглушена в Firefox", hidden);
+  await cmd("mute", { tabId: tab, muted: false });
+  await waitUi("звук вкладки вернулся", visible);
+  await cmd("page", { tabId: tab, fn: "pause" });
+  await waitPage("страница на паузе", tab, (state) => state.paused);
+  await waitUi("индикатор остановился на паузе", hidden);
+  await cmd("close", { tabId: tab });
+}, { needsAudible: true });
+
+scenario("панель: прокрутка плеера плавно смешивает обложки и показывает последнюю выбранную", async () => {
+  await ensurePanel();
+  const openCover = (art) => openPage("demo", new URLSearchParams({ title: "Трек", play: "1", art }).toString());
+  const first = await openCover("#f43f5e,#fb7185");
+  await waitFor("первая обложка получена", (state) => rowOf(state, first)?.artwork);
+  await cmd("uiActivate");
+  await waitUi("первая строка", (rows) => rows.some((row) => row.tab === first));
+  const stable = (layers) => layers.find((layer) => layer.opacity === 1 && layer.image !== "none");
+  const initial = stable(await waitCmd("первая обложка видна", "uiPlayerCovers", {}, stable));
+  const second = await openCover("#3b82f6,#60a5fa");
+  await waitFor("вторая обложка получена", (state) => rowOf(state, second)?.artwork);
+  const third = await openPage("player", "mode=detached&meta=1&handlers=1");
+  await waitFor("третий трек играет", (state) => rowOf(state, third)?.playing);
+  await cmd("uiActivate");
+  const rows = await waitUi("три строки", (current) => current.filter((row) => [first, second, third].includes(row.tab)).length === 3 && current);
+  const scroll = (deltaY) => cmd("uiWheel", { selector: "#player-list", deltaY });
+  const direction = Math.sign(rows.findIndex((r) => r.tab === second) - rows.findIndex((r) => r.tab === first));
+  await scroll(direction * 60);
+  await waitCmd("старая обложка остаётся, новая появляется плавно", "uiPlayerCovers", {}, (layers) =>
+    layers.some((layer) => layer.image === initial.image && layer.opacity === 1) &&
+    layers.some((layer) => layer.image !== initial.image && layer.image !== "none" && layer.opacity > 0 && layer.opacity < 1));
+  await scroll(direction * 60);
+  await waitCmd("у трека без обложки видна стандартная подложка", "uiPlayerCovers", {}, (layers) =>
+    layers.every((layer) => layer.opacity === 0 && layer.image === "none"));
+  for (const tab of [first, second, third]) await cmd("close", { tabId: tab });
+}, { needsAudible: true });
+
 scenario("панель: сайт проигнорировал паузу — значок возвращается к правде", async () => {
   await ensurePanel();
   const tab = await openPage("player", "mode=detached&meta=1&handlers=1&ignore=1");
@@ -1223,6 +1272,10 @@ async function main() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   origin = `http://127.0.0.1:${server.address().port}`;
   const removeSink = createNullSink();
+  if (!removeSink && process.env.E2E_REQUIRE_AUDIO === "1") {
+    server.close();
+    throw new Error("Не удалось создать бесшумный аудиовыход для тестов Firefox");
+  }
   const cleanupSink = () => removeSink && removeSink();
   process.on("SIGINT", () => {
     cleanupSink();

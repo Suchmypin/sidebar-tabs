@@ -68,6 +68,19 @@ test("media: трек, который ни разу не играл, не пок
   assert.equal(bg.mediaList()[0].playing, false);
 });
 
+test("media: статус слышимости берётся из событий Firefox независимо от playbackState", () => {
+  const { browser, bg } = setup();
+  send(browser, { type: "media", state: { ...playingState, audible: true } }, sender(5));
+  assert.equal(bg.mediaList()[0].playing, true);
+  assert.equal(bg.mediaList()[0].audible, false);
+
+  bg.noteAudible({ id: 5, windowId: 1, audible: true });
+  assert.equal(bg.mediaList()[0].audible, true);
+  bg.noteAudible({ id: 5, windowId: 1, audible: false });
+  assert.equal(bg.mediaList()[0].playing, true);
+  assert.equal(bg.mediaList()[0].audible, false);
+});
+
 test("media: пустое состояние, закрытие и выгрузка вкладки убирают плеер", async () => {
   const { browser, bg } = setup();
   send(browser, { type: "media", state: playingState }, sender(5, 0));

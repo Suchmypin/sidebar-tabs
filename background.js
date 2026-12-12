@@ -1047,7 +1047,9 @@ function mediaList(now = Date.now()) {
   // Новые — наверх: от старых к свежим, каждая следующая встаёт выше.
   const fresh = rows.filter((s) => !mediaOrder.includes(s.tabId)).sort((a, b) => a.playedAt - b.playedAt);
   for (const s of fresh) if (!mediaOrder.includes(s.tabId)) mediaOrder.unshift(s.tabId);
-  return rows.sort((a, b) => mediaOrder.indexOf(a.tabId) - mediaOrder.indexOf(b.tabId) || a.frameId - b.frameId);
+  return rows
+    .sort((a, b) => mediaOrder.indexOf(a.tabId) - mediaOrder.indexOf(b.tabId) || a.frameId - b.frameId)
+    .map((row) => ({ ...row, audible: audibleTabs.get(row.tabId)?.audible === true }));
 }
 
 // Переставить строку вкладки tabId перед строкой вкладки beforeId (null — в конец).
