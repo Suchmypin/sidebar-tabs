@@ -671,6 +671,27 @@ function check(ok, what, value) {
   if (!ok) throw new Error(`${what}: ${JSON.stringify(value)}`);
 }
 
+scenario("панель: группа рисуется строкой с папкой, вкладки группы видны, сворачивание закрывает папку", async () => {
+  await ensurePanel();
+  // Панель в e2e — вкладка в том же окне: новые вкладки открываем в фоне, иначе
+  // она уйдёт на задний план и перестанет рисоваться.
+  const a = await cmd("open", { url: page("blank", "folder=a"), active: false });
+  const b = await cmd("open", { url: page("blank", "folder=b"), active: false });
+  const gid = await cmd("groupTabs", { tabIds: [a, b], title: "папка" });
+  const open = await waitCmd("строка группы с папкой", "uiQuery", { selector: `[data-key="g${gid}"]` }, (r) => r.length === 1);
+  check(!open[0].cls.includes("collapsed"), "группа развёрнута", open);
+  await waitCmd("в строке есть папка", "uiQuery", { selector: `[data-key="g${gid}"] .folder .f-front` }, (r) => r.length === 1);
+  await waitCmd("вкладки группы видны", "uiQuery", { selector: `[data-key="t${a}"], [data-key="t${b}"]` }, (r) => r.length === 2);
+  // Состояние переключается ровно один раз: двойное переключение видно как рывок.
+  for (const expected of ["group collapsed", "group"]) {
+    const trace = await cmd("uiFolderTrace", { gid });
+    if (process.env.FOLDER_TRACE) console.log(JSON.stringify(trace));
+    check(trace.classes.join() === expected, "папка переключилась один раз", trace.classes);
+  }
+  await cmd("close", { tabId: a });
+  await cmd("close", { tabId: b });
+});
+
 scenario("дубликаты: значок у копий, кнопка сверху закрывает лишние, активная копия остаётся", async () => {
   await ensurePanel();
   const url = page("blank", "dup=" + Date.now());
@@ -890,6 +911,248 @@ function createNullSink() {
   };
 }
 
+scenario("фон панели: большая картинка уменьшается, настройки сразу видны в панели, «Убрать» убирает", async () => {
+  await ensurePanel();
+  await cmd("setSettings", { settings: {} });
+  await cmd("optionsOpen");
+  const file = await cmd("optionsBackgroundFile");
+  check(file.prefix === "data:image/webp" && file.width === 1600 && file.height === 500, "картинка уменьшена", file);
+  await waitCmd("картинка в панели", "uiBackground", {}, (b) => !b.hidden && b.image.startsWith('url("data:image/webp') && b.z === "-1");
+  await cmd("setSettings", { settings: { background: { opacity: 60, blur: 4, brightness: 80 } } });
+  await waitCmd("настройки применились", "uiBackground", {}, (b) => b.opacity === "0.6" && b.filter.includes("blur(4px)") && b.filter.includes("brightness(0.8)"));
+  await cmd("optionsBackgroundRemove");
+  await waitCmd("картинка убрана", "uiBackground", {}, (b) => b.hidden);
+  await cmd("setSettings", { settings: {} });
+});
+
+scenario("настройки: кнопки-значки — только Lucide, без символов вместо значков", async () => {
+  await cmd("optionsOpen");
+  const icons = await cmd("optionsIcons");
+  check(icons.count >= 3, "кнопки найдены", icons);
+  check(icons.broken.length === 0, "все кнопки со значком", icons.broken);
+});
+
+// ---------------------------------------------------------------- перезапуски
+//
+// Самые последние: браузер перезапускается на том же профиле. Моки здесь не
+// помогут: потери сессии случались именно на стыке с настоящим Firefox.
+
+const sessionUrl = (name) => page("blank", "session=" + name);
+
+async function sessionTabs() {
+  return (await cmd("tabsAll")).filter((t) => t.url.includes("session="));
+}
+
+async function openSession(prefix) {
+  const urls = ["pin1", "pin2", "a", "b", "c", "d"].map((n) => sessionUrl(prefix + n));
+  const ids = [];
+  for (const url of urls) ids.push(await cmd("open", { url }));
+  await cmd("pin", { tabId: ids[0] });
+  await cmd("pin", { tabId: ids[1] });
+  await cmd("groupTabs", { tabIds: [ids[3], ids[4]], title: prefix + "группа" });
+  await waitCmd("снимок записан", "storage", { key: "lastSession" }, (s) => {
+    const all = s ? s.windows.flatMap((w) => w.tabs) : [];
+    return urls.every((u) => all.some((t) => t.url === u)) && all.filter((t) => t.pinned && t.url.includes(prefix + "pin")).length === 2 && all.filter((t) => t.groupKey !== undefined && t.url.includes(prefix)).length === 2;
+  }, 20000);
+  return urls;
+}
+
+// Вся сессия на месте, без копий; порядок — при штатном закрытии. После аварии
+// Firefox сам возвращает устаревший снимок, и его вкладки остаются на своих местах.
+async function checkSession(prefix, urls, strictOrder = true) {
+  const tabs = await waitCmd("вкладки вернулись", "tabsAll", {}, (all) => urls.every((u) => all.some((t) => t.url === u)) && all, 25000);
+  const mine = tabs.filter((t) => t.url.includes("session=" + prefix)).sort((a, b) => a.index - b.index);
+  check(mine.length === urls.length, "нет копий и потерь", mine.map((t) => t.url));
+  if (strictOrder) check(mine.map((t) => t.url).join() === urls.join(), "порядок как был", mine.map((t) => t.url));
+  const pinned = mine.filter((t) => t.pinned).map((t) => t.url).sort();
+  check(pinned.join() === urls.filter((u) => u.includes("pin")).sort().join(), "закреплённые закреплены", mine);
+  const grouped = mine.filter((t) => t.group === prefix + "группа").map((t) => t.url).sort();
+  check(grouped.join() === [sessionUrl(prefix + "b"), sessionUrl(prefix + "c")].sort().join(), "группа цела", mine);
+  return mine;
+}
+
+async function currentUrls() {
+  return (await sessionTabs()).filter((t) => t.url.includes("session=x")).sort((a, b) => a.index - b.index).map((t) => t.url);
+}
+
+async function waitSaved(urls) {
+  await waitCmd("сессия записана", "storage", { key: "lastSession" }, (s) => s && urls.every((u) => s.windows.some((w) => w.tabs.some((t) => t.url === u))), 25000);
+}
+
+scenario("перезапуск: браузер закрыт как обычно — закреплённые, группа и обычные вкладки возвращаются, дважды подряд, без копий", async () => {
+  await cmd("soloWindow");
+  panelOpened = false;
+  const urls = await openSession("x");
+  await restartFirefox("close");
+  const first = await checkSession("x", urls);
+  check(first.every((t) => !t.active), "ни одна вкладка сессии не открыта", first);
+  check(first.filter((t) => !t.pinned).every((t) => t.discarded), "вкладки сессии не загружаются", first);
+  const start = async () => {
+    const all = await waitCmd("есть активная вкладка", "tabsAll", {}, (l) => l.some((t) => t.active));
+    const active = all.find((t) => t.active);
+    check(/^about:(newtab|home|blank)$/.test(active.url), "на виду пустая вкладка", active);
+    const blanks = all.filter((t) => /^about:(newtab|home|blank)$/.test(t.url));
+    check(blanks.length === 1, "пустая вкладка одна", blanks);
+    check(active.index === Math.max(...all.map((t) => t.index)), "пустая вкладка в конце", all);
+    check(!active.group, "пустая вкладка вне групп", active);
+  };
+  await start();
+  await waitSaved(urls);
+  await restartFirefox("close");
+  await checkSession("x", urls);
+  await start();
+  await waitSaved(urls);
+  const { backups } = await cmd("listBackups");
+  check(backups.some((b) => b.reason === "startup" && b.tabs >= urls.length), "копия запуска есть", backups);
+});
+
+scenario("перезапуск: файл расширения заменили при закрытом браузере (onStartup не приходит) — сессия возвращается", async () => {
+  const urls = await currentUrls();
+  check(urls.length === 6, "сессия предыдущего сценария на месте", urls);
+  await restartFirefox("close", [], bumpExtensionVersion);
+  await checkSession("x", urls);
+  await waitSaved(urls);
+});
+
+scenario("перезапуск: браузер запущен ссылкой — ссылка на виду, сессия рядом", async () => {
+  const urls = await currentUrls();
+  const link = sessionUrl("link");
+  await restartFirefox("close", [link]);
+  await checkSession("x", urls);
+  const tabs = await cmd("tabsAll");
+  const opened = tabs.filter((t) => t.url === link);
+  check(opened.length === 1 && opened[0].active, "вкладка со ссылкой активна", tabs);
+  await waitSaved(urls);
+});
+
+scenario("перезапуск: аварийное завершение — сессия цела, вкладки не удваиваются", async () => {
+  const urls = await currentUrls();
+  await restartFirefox("SIGKILL");
+  await checkSession("x", urls, false);
+  await waitSaved(urls);
+});
+
+scenario("перезапуск: завершение по сигналу — сессия цела, вкладки не удваиваются", async () => {
+  const urls = await currentUrls();
+  await restartFirefox("SIGTERM");
+  await checkSession("x", urls, false);
+  await waitSaved(urls);
+});
+
+scenario("обновление расширения на ходу: браузер не перезапускался — закрытые вкладки не воскресают, сохранение не ждёт", async () => {
+  const closing = await cmd("open", { url: sessionUrl("closing") });
+  await waitSaved([sessionUrl("closing")]);
+  await cmd("reloadExt");
+  await sleep(1500);
+  latest = null;
+  await waitFor("фон перезапустился", () => true, 15000);
+  await cmd("close", { tabId: closing });
+  await waitCmd("снимок обновился быстрее срока ожидания старта", "storage", { key: "lastSession" }, (s) => s && !s.windows.some((w) => w.tabs.some((t) => t.url === sessionUrl("closing"))), 5000);
+  await sleep(10000);
+  const tabs = await cmd("tabsAll");
+  check(!tabs.some((t) => t.url === sessionUrl("closing")), "закрытая вкладка не вернулась", tabs);
+});
+
+scenario("перезапуск: два окна возвращаются двумя окнами", async () => {
+  const second = sessionUrl("window2");
+  await cmd("openWindow", { url: second });
+  await waitSaved([second]);
+  await restartFirefox("close");
+  const tabs = await waitCmd("второе окно вернулось", "tabsAll", {}, (all) => all.some((t) => t.url === second) && all, 25000);
+  const other = tabs.find((t) => t.url.endsWith("xa"));
+  const back = tabs.find((t) => t.url === second);
+  check(other && back.windowId !== other.windowId, "вкладки в разных окнах", tabs);
+  check(tabs.filter((t) => t.url === second).length === 1, "без копий", tabs);
+  await waitSaved([second]);
+});
+
+// PNG из шума: не сжимается, поэтому data:-адрес заведомо больше предела кэша.
+function noisyPng(size) {
+  const zlib = require("zlib");
+  const chunk = (type, data) => {
+    const head = Buffer.concat([Buffer.from(type), data]);
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(head));
+    return Buffer.concat([len, head, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.alloc((size * 3 + 1) * size);
+  for (let i = 0; i < raw.length; i++) if (i % (size * 3 + 1)) raw[i] = Math.random() * 256;
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+scenario("перезапуск: сайт недоступен — закреплённая вкладка со значком сайта, а не ошибки", async () => {
+  const icon = "data:image/png;base64," + noisyPng(128).toString("base64");
+  const site = http.createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end(`<!doctype html><title>Сайт</title><link rel="icon" href="${icon}">`);
+  });
+  // Свой адрес: у сервера тестов другой hostname и своя запись в кэше значков.
+  await new Promise((r) => site.listen(0, "127.0.0.2", r));
+  site.unref();
+  const url = `http://127.0.0.2:${site.address().port}/`;
+  const id = await cmd("open", { url });
+  await cmd("pin", { tabId: id });
+  const cached = (await waitCmd("большой значок в кэше", "storage", { key: "favicons" }, (f) => f && f["127.0.0.2"]))["127.0.0.2"];
+  check(cached.length < icon.length && cached.length <= 16 * 1024, "значок уменьшен", cached.length);
+  await waitSaved([url]);
+
+  site.closeAllConnections();
+  await new Promise((r) => site.close(r));
+  await restartFirefox("close");
+  panelOpened = false;
+
+  const restored = await waitCmd("вкладка вернулась", "tabsAll", {}, (l) => l.some((t) => t.url === url), 25000);
+  // Панель e2e показывает своё окно: недоступный сайт закрепляем там же.
+  const panelWindow = await cmd("uiOpen");
+  panelOpened = true;
+  const id2 = await cmd("open", { windowId: panelWindow, url, active: false });
+  await cmd("pin", { tabId: id2 });
+  await waitCmd("вкладка на странице ошибки", "tabsAll", {}, (l) => l.some((t) => t.id === id2 && /^chrome:.*info\.svg$/.test(t.favIconUrl || "")), 25000);
+  await waitCmd("в панели значок сайта", "uiQuery", { selector: `[data-key="p${id2}"] .fav` }, (r) => r.length === 1 && r[0].data.src === cached);
+  await cmd("close", { tabId: id2 });
+  await cmd("close", { tabId: restored.find((t) => t.url === url).id });
+});
+
+scenario("перезапуск: копия возвращается вручную, только недостающие вкладки", async () => {
+  const before = await sessionTabs();
+  const gone = before.find((t) => t.url.endsWith("xd"));
+  const urls = before.filter((t) => t.url.includes("session=x")).map((t) => t.url);
+  const { backups } = await cmd("listBackups");
+  const backup = backups.find((b) => b.reason === "startup" && b.tabs >= urls.length);
+  await cmd("close", { tabId: gone.id });
+  await waitCmd("вкладка закрыта", "tabsAll", {}, (all) => !all.some((t) => t.id === gone.id));
+  await cmd("optionsOpen");
+  await waitCmd("копии видны в настройках", "optionsQuery", { selector: `.backup[data-key="${backup.key}"] button` }, (r) => r.length === 1);
+  const report = await cmd("restoreBackup", { key: backup.key });
+  check(report.failed.length === 0, "отказов нет", report);
+  const after = await waitCmd("вкладка вернулась", "tabsAll", {}, (all) => all.some((t) => t.url === gone.url) && all);
+  for (const url of urls) check(after.filter((t) => t.url === url).length === 1, "копий нет: " + url, after);
+});
+
+// После перезапусков: сценарий открывает своё окно, панель здесь уже не нужна.
+scenario("закрыли все обычные вкладки: остаётся не закреплённая, а новая пустая вкладка", async () => {
+  const windowId = await cmd("openWindow", { url: page("blank", "only=pin") });
+  const inWindow = async () => (await cmd("tabsAll")).filter((t) => t.windowId === windowId);
+  const [pinned] = await waitCmd("вкладка окна", "tabsAll", {}, (all) => all.some((t) => t.windowId === windowId)).then((all) => all.filter((t) => t.windowId === windowId));
+  await cmd("pin", { tabId: pinned.id });
+  const last = await cmd("open", { url: page("blank", "only=last"), windowId });
+  await cmd("close", { tabId: last });
+  const now = await waitCmd("появилась новая вкладка", "tabsAll", {}, (all) => all.some((t) => t.windowId === windowId && !t.pinned && t.id !== last)).then((all) => all.filter((t) => t.windowId === windowId));
+  await sleep(500);
+  const tabs = await inWindow();
+  check(tabs.length === 2, "ровно одна новая вкладка", tabs);
+  const fresh = tabs.find((t) => !t.pinned);
+  check(fresh.active && /^about:(newtab|home|blank)$/.test(fresh.url), "новая пустая вкладка на виду", now);
+  await cmd("closeWindow", { windowId });
+});
+
 function prepare(nullSink) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tab-bar-e2e-"));
   const ext = path.join(tmp, "ext");
@@ -942,6 +1205,10 @@ function prepare(nullSink) {
   return { tmp, profile };
 }
 
+let ff = null;
+let restartFirefox = null;
+let bumpExtensionVersion = null;
+
 async function main() {
   const filters = process.argv.slice(2).map((f) => f.toLowerCase());
   const selected = scenarios.filter((s) => !filters.length || filters.some((f) => s.name.toLowerCase().includes(f)));
@@ -957,7 +1224,25 @@ async function main() {
   const { tmp, profile } = prepare(!!removeSink);
 
   const env = removeSink ? { ...process.env, PULSE_SINK: "tabbar_e2e" } : process.env;
-  const ff = spawn(FIREFOX, ["--headless", "--no-remote", "--profile", profile, "about:blank"], { stdio: "ignore", env });
+  const launch = (args) => spawn(FIREFOX, ["--headless", "--no-remote", "--profile", profile, ...args], { stdio: "ignore", env });
+  ff = launch(["about:blank"]);
+  bumpExtensionVersion = () => {
+    const file = path.join(tmp, "ext", "manifest.json");
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    manifest.version = manifest.version.replace(/\d+$/, (n) => Number(n) + 1);
+    fs.writeFileSync(file, JSON.stringify(manifest, null, 2));
+  };
+  restartFirefox = async (signal, args = [], whileClosed = null) => {
+    const exited = new Promise((r) => ff.once("exit", r));
+    if (signal === "close") commands.push({ id: nextCmdId++, op: "quitBrowser" });
+    else ff.kill(signal);
+    await exited;
+    if (whileClosed) whileClosed();
+    latest = null;
+    commands.length = 0;
+    ff = launch(args);
+    await waitFor("фон расширения отозвался после перезапуска", () => true, 30000);
+  };
   let failed = 0;
   let skipped = 0;
   try {

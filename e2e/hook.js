@@ -48,7 +48,7 @@
   async function execute(cmd) {
     switch (cmd.op) {
       case "open":
-        return (await browser.tabs.create({ url: cmd.url, active: true })).id;
+        return (await browser.tabs.create({ windowId: cmd.windowId, url: cmd.url, active: cmd.active !== false })).id;
       case "close":
         await browser.tabs.remove(cmd.tabId);
         return true;
@@ -157,6 +157,55 @@
         const value = await panel()[cmd.fn](...(cmd.args || []));
         return value === undefined ? null : JSON.parse(JSON.stringify(value, (k, v) => (typeof v === "function" ? undefined : v)));
       }
+      case "uiBackground": {
+        const el = panel().document.getElementById("panel-bg");
+        const style = panel().getComputedStyle(el);
+        return { hidden: el.hidden, image: el.style.backgroundImage.slice(0, 22), opacity: style.opacity, filter: style.filter, z: style.zIndex };
+      }
+      case "optionsBackgroundFile": {
+        // Как выбор большого файла: панель должна получить уменьшенную картинку.
+        const canvas = document.createElement("canvas");
+        canvas.width = 3200;
+        canvas.height = 1000;
+        canvas.getContext("2d").fillRect(0, 0, 3200, 1000);
+        const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+        await optionsView().pickBackgroundFile(blob);
+        const { panelBackgroundImage: url } = await browser.storage.local.get("panelBackgroundImage");
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        return { prefix: url.slice(0, 15), width: img.naturalWidth, height: img.naturalHeight };
+      }
+      case "optionsBackgroundRemove":
+        await optionsView().removeBackground();
+        return true;
+      case "optionsIcons": {
+        // Кнопки настроек без значка Lucide и с текстом вместо него.
+        const buttons = [...optionsView().document.querySelectorAll(".icon-btn")];
+        return { count: buttons.length, broken: buttons.filter((b) => !b.dataset.icon || b.textContent.trim()).map((b) => b.title) };
+      }
+      case "uiFolderTrace": {
+        // Свернуть или развернуть группу и записать, что происходило в кадрах.
+        const view = panel();
+        const row = view.document.querySelector(`[data-key="g${cmd.gid}"]`);
+        const front = row.querySelector(".f-front");
+        const classes = [];
+        const observer = new view.MutationObserver(() => classes.push(row.className));
+        observer.observe(row, { attributes: true, attributeFilter: ["class"] });
+        const start = view.performance.now();
+        const frames = [];
+        view.toggleCollapsed(cmd.gid);
+        await new Promise((resolve) => {
+          const tick = (now) => {
+            frames.push({ t: Math.round(now - start), m: view.getComputedStyle(front).transform });
+            if (now - start < 600) view.requestAnimationFrame(tick);
+            else resolve();
+          };
+          view.requestAnimationFrame(tick);
+        });
+        observer.disconnect();
+        return { classes, frames };
+      }
       case "uiMenuClick": {
         // Пункт открытого меню по тексту.
         const item = [...panel().document.querySelectorAll("#menu .mi, #menu .chip")].find(
@@ -169,6 +218,53 @@
       case "setSettings":
         await browser.storage.local.set({ settings: cmd.settings });
         return true;
+      case "quitBrowser": {
+        // Как закрыть браузер кнопкой: последнее окно закрыто — Firefox завершается штатно.
+        const windows = await browser.windows.getAll();
+        await Promise.all(windows.map((w) => browser.windows.remove(w.id)));
+        return true;
+      }
+      case "soloWindow": {
+        // Чистая стартовая точка: одно окно, одна пустая вкладка.
+        const windows = await browser.windows.getAll({ populate: true });
+        const [keep, ...rest] = windows;
+        const blank = await browser.tabs.create({ windowId: keep.id, url: "about:blank", active: true });
+        await browser.tabs.remove(keep.tabs.map((t) => t.id));
+        await Promise.all(rest.map((w) => browser.windows.remove(w.id)));
+        return blank.id;
+      }
+      case "openWindow":
+        return (await browser.windows.create({ url: cmd.url })).id;
+      case "closeWindow":
+        await browser.windows.remove(cmd.windowId);
+        return true;
+      case "pin":
+        await browser.tabs.update(cmd.tabId, { pinned: true });
+        return true;
+      case "groupTabs": {
+        const groupId = await browser.tabs.group({ tabIds: cmd.tabIds });
+        await browser.tabGroups.update(groupId, { title: cmd.title, color: "blue" });
+        return groupId;
+      }
+      case "tabsAll": {
+        const all = await browser.tabs.query({});
+        const groups = await browser.tabGroups.query({});
+        return all.map((t) => ({
+          id: t.id,
+          url: t.url,
+          index: t.index,
+          windowId: t.windowId,
+          pinned: t.pinned,
+          active: t.active,
+          discarded: t.discarded,
+          favIconUrl: t.favIconUrl,
+          group: (groups.find((g) => g.id === t.groupId) || {}).title,
+        }));
+      }
+      case "listBackups":
+        return listBackups();
+      case "restoreBackup":
+        return restoreBackup(cmd.key);
       case "storage":
         return (await browser.storage.local.get(cmd.key))[cmd.key] || null;
       case "tabInfo": {
