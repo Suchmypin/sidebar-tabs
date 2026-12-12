@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Обзор проекта</title>
+<meta name="color-scheme" content="light dark">
+<style>
+  :root {
+    color-scheme: light dark;
+    font: 16px/1.6 system-ui, sans-serif;
+    color: light-dark(#20293b, #e6edf9);
+    background-color: light-dark(#f4f6fb, #141923);
+  }
+
+  body {
+    min-height: 100vh;
+    margin: 0;
+    background-image: radial-gradient(ellipse at 80% 6%, light-dark(#e2e8ff, #253654), transparent 55%);
+  }
+
+  main {
+    box-sizing: border-box;
+    width: min(91%, 650px);
+    margin-inline: auto;
+    padding: clamp(32px, 8vh, 85px) 0;
+  }
+
+  h1 {
+    margin: 0 0 6px;
+    font-size: clamp(30px, 5vw, 58px);
+    letter-spacing: -0.045em;
+    line-height: 1.15;
+  }
+
+  p { margin: 0; }
+
+  .summary, .status { color: light-dark(#51627d, #a5b2ca); }
+
+  ul {
+    list-style: none;
+    padding: 0;
+    margin: 34px 0 0;
+    border: 1px solid light-dark(#dce3f1, #34425a);
+    border-radius: 18px;
+    background: light-dark(#ffffffcc, #222b3a);
+  }
+
+  li {
+    display: flex;
+    gap: 18px;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 18px 22px;
+  }
+
+  li + li { border-top: 1px solid light-dark(#e1e6f0, #354159); }
+
+  .status {
+    font-size: 13px;
+    text-align: right;
+  }
+</style>
+<main>
+  <h1>Обзор проекта</h1>
+  <p class="summary">Задачи команды на эту неделю</p>
+  <ul>
+    <li><strong>Компоненты панели</strong><span class="status">В работе</span></li>
+    <li><strong>Документация проекта</strong><span class="status">На проверке</span></li>
+    <li><strong>Макеты интерфейса</strong><span class="status">Готово</span></li>
+  </ul>
+</main>
+</html>
