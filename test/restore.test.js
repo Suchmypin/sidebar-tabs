@@ -43,7 +43,8 @@ test("restoreIntoWindow: реальные страницы создаются di
   // Без заглушки (placeholderIds пуст), чтобы все три вкладки прошли через tabs.create.
   await restoreIntoWindow(1, tabsData, []);
 
-  const byUrl = Object.fromEntries(browser.__calls.tabsCreate.map((c) => [c.url, c]));
+  // Новая вкладка создаётся без url: about:newtab Firefox в tabs.create не принимает.
+  const byUrl = Object.fromEntries(browser.__calls.tabsCreate.map((c) => [c.url || "about:newtab", c]));
   assert.equal(byUrl["https://a.com"].discarded, false, "активная вкладка не должна быть discarded");
   assert.equal(byUrl["https://b.com"].discarded, true, "неактивная реальная страница должна быть discarded");
   assert.equal(byUrl["about:newtab"].discarded, false, "свежая вкладка никогда не discarded");

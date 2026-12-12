@@ -36,6 +36,7 @@ function createMockBrowser({ initialStorage = {}, withTabGroups = false } = {}) 
     tabsCreate: [],
     tabsUpdate: [],
     tabsRemove: [],
+    tabsMove: [],
     windowsCreate: [],
     tabsGroup: [],
     tabsUngroup: [],
@@ -59,6 +60,17 @@ function createMockBrowser({ initialStorage = {}, withTabGroups = false } = {}) 
       onActivated: createEvent(),
       create: async (props) => {
         calls.tabsCreate.push(props);
+        // Правила настоящего Firefox (parent/ext-tabs.js): из-за них вкладки
+        // тихо терялись при восстановлении, поэтому мок обязан их соблюдать.
+        const about = props.url && props.url.startsWith("about:");
+        if (props.discarded) {
+          if (props.active === true || props.active === undefined) throw new Error("Active tabs cannot be created and discarded.");
+          if (props.pinned) throw new Error("Pinned tabs cannot be created and discarded.");
+          if (!props.url || about) throw new Error('Cannot create a discarded new tab or "about" urls.');
+        } else if (props.title) {
+          throw new Error("Title may only be set for discarded tabs.");
+        }
+        if (props.url === "about:newtab" || props.url === "about:home") throw new Error(`Illegal URL: ${props.url}`);
         if (browser.__tabsCreateImpl) return browser.__tabsCreateImpl(props);
         return { id: nextTabId++, ...props };
       },
@@ -69,6 +81,9 @@ function createMockBrowser({ initialStorage = {}, withTabGroups = false } = {}) 
       },
       remove: async (ids) => {
         calls.tabsRemove.push(ids);
+      },
+      move: async (ids, props) => {
+        calls.tabsMove.push([ids, props]);
       },
       executeScript: async (tabId, details) => {
         calls.tabsExecuteScript.push([tabId, details]);

@@ -26,7 +26,7 @@
           <span class="color-tools">
             <span class="color-value" data-value="bg"></span>
             <input type="color" data-own-color="bg" aria-label="Цвет фона">
-            <button type="button" class="icon-btn" data-reset="bg" title="Как в теме Firefox">↺</button>
+            <button type="button" class="icon-btn" data-reset="bg" title="Как в теме Firefox" data-icon="rotate-ccw"></button>
           </span>
         </div>
         <div class="row color-row">
@@ -34,7 +34,7 @@
           <span class="color-tools">
             <span class="color-value" data-value="fg"></span>
             <input type="color" data-own-color="fg" aria-label="Цвет текста">
-            <button type="button" class="icon-btn" data-reset="fg" title="Как в теме Firefox">↺</button>
+            <button type="button" class="icon-btn" data-reset="fg" title="Как в теме Firefox" data-icon="rotate-ccw"></button>
           </span>
         </div>
         <div class="row color-row">
@@ -42,8 +42,25 @@
           <span class="color-tools">
             <span class="color-value" data-value="accent"></span>
             <input type="color" data-own-color="accent" aria-label="Цвет акцента">
-            <button type="button" class="icon-btn" data-reset="accent" title="Как в теме Firefox">↺</button>
+            <button type="button" class="icon-btn" data-reset="accent" title="Как в теме Firefox" data-icon="rotate-ccw"></button>
           </span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Фон панели</h2>
+      <p class="help">Своя картинка за списком вкладок. Она уменьшается до 1600 пикселей и хранится в профиле; анимация не сохраняется.</p>
+      <div class="bg-editor">
+        <div id="bg-preview" class="bg-preview"><div id="bg-preview-image"></div><span id="bg-preview-empty">Нет картинки</span></div>
+        <div class="bg-controls">
+          <div class="bg-actions">
+            <label class="btn" data-icon="image-plus">Выбрать картинку<input id="bg-file" type="file" accept="image/*" hidden></label>
+            <button id="bg-remove" type="button" class="btn ghost" data-icon="trash-2" disabled>Убрать</button>
+            <button id="bg-reset" type="button" class="btn ghost" data-icon="rotate-ccw">Сбросить ползунки</button>
+          </div>
+          <span id="bg-status" class="status" role="status"></span>
+          <div id="bg-sliders"></div>
         </div>
       </div>
     </section>
@@ -135,7 +152,7 @@
         Правила проверяются сверху вниз, срабатывает первое подходящее.
       </p>
       <details class="examples">
-        <summary>Как писать адрес</summary>
+        <summary data-icon="chevron-right">Как писать адрес</summary>
         <dl>
           <dt><code>github.com</code></dt><dd>сайт и все его поддомены (www., gist. …)</dd>
           <dt><code>*.google.com</code></dt><dd>только поддомены: mail.google.com, docs.google.com</dd>
@@ -147,7 +164,7 @@
 
       <div id="rules" class="rules"></div>
       <div class="rules-actions">
-        <button id="rule-add" type="button" class="btn">+ Добавить правило</button>
+        <button id="rule-add" type="button" class="btn" data-icon="plus">Добавить правило</button>
         <button id="rules-apply" type="button" class="btn ghost">Применить к открытым вкладкам</button>
         <span id="rules-status" class="status" role="status"></span>
       </div>
@@ -157,6 +174,18 @@
         <input id="probe-url" type="url" placeholder="https://github.com/mozilla/gecko-dev" spellcheck="false">
         <span id="probe-result" class="probe-result"></span>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>Резервные копии сессии</h2>
+      <p class="help">
+        Вкладки сохраняются сами после каждого изменения. Кроме того, отдельная копия появляется при запуске браузера,
+        когда вкладок резко стало меньше, и раз в полчаса. «Вернуть» открывает в новом окне только те вкладки копии,
+        которых сейчас нет.
+      </p>
+      <p id="backups-report" class="help small" hidden></p>
+      <div id="backups" class="backups"></div>
+      <span id="backups-status" class="status" role="status"></span>
     </section>
 
     <section class="card">
@@ -175,13 +204,13 @@
   <template id="rule-tpl">
     <div class="rule">
       <input class="rule-pattern" type="text" placeholder="github.com" spellcheck="false" aria-label="Адрес">
-      <span class="arrow" aria-hidden="true">→</span>
+      <span class="arrow" aria-hidden="true" data-icon="arrow-right"></span>
       <input class="rule-group" type="text" placeholder="Название группы" aria-label="Группа">
       <span class="swatches" role="radiogroup" aria-label="Цвет группы"></span>
       <span class="rule-tools">
-        <button type="button" class="icon-btn" data-act="up" title="Выше (раньше проверяется)">↑</button>
-        <button type="button" class="icon-btn" data-act="down" title="Ниже">↓</button>
-        <button type="button" class="icon-btn danger" data-act="remove" title="Удалить правило">✕</button>
+        <button type="button" class="icon-btn" data-act="up" title="Выше (раньше проверяется)" data-icon="arrow-up"></button>
+        <button type="button" class="icon-btn" data-act="down" title="Ниже" data-icon="arrow-down"></button>
+        <button type="button" class="icon-btn danger" data-act="remove" title="Удалить правило" data-icon="x"></button>
       </span>
       <span class="rule-error" hidden>Такой адрес не подойдёт ни к одной странице</span>
     </div>

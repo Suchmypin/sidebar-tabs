@@ -45,6 +45,12 @@ read -r -d '' CSS <<'CSS_END' || true
     display: none !important;
   }
 }
+
+/* Firefox 160: заголовок переехал в browser.xhtml, один на все панели.
+   Панель расширения узнаём по странице, загруженной в #sidebar. */
+#sidebar-box:has(#sidebar[src="chrome://browser/content/webext-panels.xhtml"]) #sidebar-panel-header {
+  display: none !important;
+}
 CSS_END
 
 read -r -d '' PREFS <<'PREFS_END' || true

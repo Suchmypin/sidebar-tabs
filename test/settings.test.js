@@ -210,3 +210,28 @@ test("presetOf: узнаёт готовую тему по цветам, свои
   for (const p of S.COLOR_PRESETS) assert.deepEqual(S.normalizeSettings({ colors: p.colors }).colors, p.colors);
 });
 
+test("фон панели: значения ограничены, мусор заменяется значениями по умолчанию", () => {
+  const S = require("../shared/settings.js");
+  const d = S.normalizeSettings(null).background;
+  assert.deepEqual(S.normalizeSettings({ background: "мусор" }).background, d);
+  const b = S.normalizeSettings({ background: { opacity: 0, blur: 999, zoom: 150.6, x: "лево", y: -5 } }).background;
+  assert.equal(b.opacity, 5);
+  assert.equal(b.blur, 40);
+  assert.equal(b.zoom, 151);
+  assert.equal(b.x, d.x);
+  assert.equal(b.y, 0);
+});
+
+test("фон панели: стиль слоя — размытие с запасом по краям, без лишних эффектов по умолчанию", () => {
+  const S = require("../shared/settings.js");
+  const plain = S.backgroundStyle(S.normalizeSettings(null).background);
+  assert.equal(plain.filter, "none");
+  assert.equal(plain.transform, "none");
+  const custom = S.backgroundStyle(S.normalizeSettings({ background: { opacity: 50, blur: 10, zoom: 200, x: 20, y: 80 } }).background);
+  assert.equal(custom.opacity, "0.5");
+  assert.equal(custom.inset, "-20px");
+  assert.match(custom.filter, /blur\(10px\)/);
+  assert.equal(custom.transform, "scale(2)");
+  assert.equal(custom.backgroundPosition, "20% 80%");
+});
+

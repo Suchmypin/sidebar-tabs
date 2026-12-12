@@ -705,3 +705,150 @@ input[type="color"]:not(:disabled),
 input[type="range"]:not(:disabled) {
   cursor: pointer;
 }
+
+/* ---------- резервные копии ---------- */
+
+.backups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block: 10px;
+  padding-inline: 10px;
+}
+
+.backup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.backup small {
+  display: block;
+  opacity: 0.7;
+}
+
+/* ---------- значки Lucide ---------- */
+
+[data-icon]::before {
+  content: "";
+  flex: none;
+  display: block;
+  width: 15px;
+  height: 15px;
+  margin: auto;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+[data-icon="x"] { --icon: url("../icons/lucide/x.svg"); }
+[data-icon="rotate-ccw"] { --icon: url("../icons/lucide/rotate-ccw.svg"); }
+[data-icon="arrow-up"] { --icon: url("../icons/lucide/arrow-up.svg"); }
+[data-icon="arrow-down"] { --icon: url("../icons/lucide/arrow-down.svg"); }
+[data-icon="arrow-right"] { --icon: url("../icons/lucide/arrow-right.svg"); }
+[data-icon="image-plus"] { --icon: url("../icons/lucide/image-plus.svg"); }
+[data-icon="trash-2"] { --icon: url("../icons/lucide/trash-2.svg"); }
+[data-icon="plus"] { --icon: url("../icons/lucide/plus.svg"); }
+[data-icon="chevron-right"] { --icon: url("../icons/lucide/chevron-right.svg"); }
+
+.btn[data-icon] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn[data-icon]::before {
+  margin: 0;
+}
+
+/* ---------- фон панели ---------- */
+
+.bg-editor {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-inline: 10px;
+}
+
+.bg-preview {
+  position: relative;
+  flex: none;
+  width: 170px;
+  height: 250px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--track);
+}
+
+#bg-preview-image {
+  position: absolute;
+  background: center / cover no-repeat;
+}
+
+#bg-preview-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+}
+
+#bg-preview-empty[hidden] {
+  display: none;
+}
+
+.bg-controls {
+  flex: 1;
+  min-width: 260px;
+}
+
+.bg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bg-slider {
+  display: grid;
+  grid-template-columns: 120px 1fr 52px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.bg-slider input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.bg-slider output {
+  text-align: end;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Раскрывающаяся подсказка: стрелка Lucide вместо треугольника браузера. */
+summary[data-icon] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+}
+
+summary[data-icon]::before {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  transition: transform 0.12s var(--ease);
+}
+
+details[open] > summary[data-icon]::before {
+  transform: rotate(90deg);
+}

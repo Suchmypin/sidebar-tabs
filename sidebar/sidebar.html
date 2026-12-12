@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="sidebar.css">
 </head>
 <body>
+  <div id="panel-bg" hidden></div>
   <div id="toolbar">
     <span id="tb-info"><b id="tb-total"></b><span id="tb-loaded"></span></span>
     <button id="tb-dups" class="tb-btn" type="button" data-icon="tb-copy" hidden><span class="tb-count"></span></button>
@@ -63,6 +64,9 @@
 
   <div id="menu" role="menu" hidden></div>
   <div id="drag-image" aria-hidden="true"></div>
+  <template id="folder-tpl">
+    <span class="folder" aria-hidden="true"><span class="f-back"></span><span class="f-sheet"></span><span class="f-front"></span></span>
+  </template>
   <script src="spring.js"></script>
   <script src="../shared/settings.js"></script>
   <script src="model.js"></script>

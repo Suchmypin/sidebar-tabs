@@ -219,13 +219,37 @@ function listenSettings() {
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes[PLUGINS_KEY]) loadPlugins().catch(report);
+    if (changes[SidebarSettings.BACKGROUND_IMAGE_KEY]) setPanelBackgroundImage(changes[SidebarSettings.BACKGROUND_IMAGE_KEY].newValue);
     if (!changes[SidebarSettings.SETTINGS_KEY]) return;
     const prevColors = JSON.stringify(state.settings.colors);
     state.settings = SidebarSettings.normalizeSettings(changes[SidebarSettings.SETTINGS_KEY].newValue);
+    applyPanelBackground();
     if (JSON.stringify(state.settings.colors) !== prevColors) applyTheme(lastTheme);
     scheduleRender();
     renderClosed();
   });
+}
+
+// ---------------------------------------------------------------- фон панели
+//
+// Картинка читается отдельно от старта панели: список вкладок её не ждёт.
+
+const $panelBg = document.getElementById("panel-bg");
+
+function applyPanelBackground() {
+  Object.assign($panelBg.style, SidebarSettings.backgroundStyle(state.settings.background));
+}
+
+function setPanelBackgroundImage(dataUrl) {
+  const valid = typeof dataUrl === "string" && dataUrl.startsWith("data:image/");
+  $panelBg.style.backgroundImage = valid ? `url("${dataUrl}")` : "";
+  $panelBg.hidden = !valid;
+}
+
+async function loadPanelBackground() {
+  const key = SidebarSettings.BACKGROUND_IMAGE_KEY;
+  applyPanelBackground();
+  setPanelBackgroundImage((await browser.storage.local.get(key))[key]);
 }
 
 function saveSettings(patch) {

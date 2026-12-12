@@ -421,14 +421,14 @@ async function renderShortcuts() {
     clear.type = "button";
     clear.className = "icon-btn";
     clear.dataset.act = "clear";
-    clear.textContent = "✕";
+    clear.dataset.icon = "x";
     clear.title = "Убрать сочетание";
     clear.disabled = !c.shortcut;
     const reset = document.createElement("button");
     reset.type = "button";
     reset.className = "icon-btn";
     reset.dataset.act = "reset";
-    reset.textContent = "↺";
+    reset.dataset.icon = "rotate-ccw";
     reset.title = "Вернуть сочетание по умолчанию";
     tools.append(clear, reset);
 
@@ -530,6 +530,202 @@ if (browser.commands && typeof browser.commands.openShortcutSettings === "functi
   $openShortcuts.addEventListener("click", () => browser.commands.openShortcutSettings().catch(report));
 }
 
+// ---------------------------------------------------------------- фон панели
+//
+// Настройки вида лежат в settings.background, картинка — отдельным ключом:
+// ползунки пишутся часто и не должны каждый раз перезаписывать её.
+
+const BG_SLIDERS = [
+  ["opacity", "Непрозрачность", "%"],
+  ["blur", "Размытие", " px"],
+  ["brightness", "Яркость", "%"],
+  ["saturate", "Насыщенность", "%"],
+  ["zoom", "Масштаб", "%"],
+  ["x", "По горизонтали", "%"],
+  ["y", "По вертикали", "%"],
+];
+const BG_MAX_SIDE = 1600;
+const BG_QUALITY = 0.85;
+const $bgPreview = document.getElementById("bg-preview-image");
+const $bgStatus = document.getElementById("bg-status");
+
+function applyBackgroundPreview() {
+  Object.assign($bgPreview.style, S.backgroundStyle(settings.background));
+}
+
+function renderBackgroundSliders() {
+  const box = document.getElementById("bg-sliders");
+  box.replaceChildren(
+    ...BG_SLIDERS.map(([key, label, unit]) => {
+      const [min, max] = S.BACKGROUND_LIMITS[key];
+      const row = document.createElement("label");
+      row.className = "bg-slider";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = min;
+      input.max = max;
+      input.value = settings.background[key];
+      input.dataset.bg = key;
+      const value = document.createElement("output");
+      value.textContent = settings.background[key] + unit;
+      input.addEventListener("input", () => {
+        settings.background = { ...settings.background, [key]: Number(input.value) };
+        value.textContent = input.value + unit;
+        applyBackgroundPreview();
+        saveSoon();
+      });
+      row.append(name, input, value);
+      return row;
+    })
+  );
+  applyBackgroundPreview();
+}
+
+function showBackgroundImage(dataUrl) {
+  const has = typeof dataUrl === "string" && dataUrl.startsWith("data:image/");
+  $bgPreview.style.backgroundImage = has ? `url("${dataUrl}")` : "";
+  document.getElementById("bg-preview-empty").hidden = has;
+  document.getElementById("bg-remove").disabled = !has;
+}
+
+// Файл → уменьшенная картинка в webp: панель открывается часто, а большой файл
+// замедлил бы и её, и чтение хранилища.
+async function fileToBackground(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    // У SVG без размеров ширина и высота могут быть нулевыми.
+    const width = img.naturalWidth || BG_MAX_SIDE;
+    const height = img.naturalHeight || BG_MAX_SIDE;
+    const scale = Math.min(1, BG_MAX_SIDE / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/webp", BG_QUALITY);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function pickBackgroundFile(file) {
+  $bgStatus.textContent = "…";
+  try {
+    const dataUrl = await fileToBackground(file);
+    await browser.storage.local.set({ [S.BACKGROUND_IMAGE_KEY]: dataUrl });
+    showBackgroundImage(dataUrl);
+    $bgStatus.textContent = "";
+  } catch (err) {
+    report(err);
+    $bgStatus.textContent = "Не удалось открыть этот файл как картинку.";
+  }
+}
+
+async function removeBackground() {
+  await browser.storage.local.remove(S.BACKGROUND_IMAGE_KEY);
+  showBackgroundImage("");
+}
+
+document.getElementById("bg-file").addEventListener("change", (e) => {
+  const [file] = e.target.files;
+  e.target.value = "";
+  if (file) pickBackgroundFile(file);
+});
+document.getElementById("bg-remove").addEventListener("click", () => removeBackground().catch(report));
+document.getElementById("bg-reset").addEventListener("click", () => {
+  settings.background = { ...S.normalizeSettings(null).background };
+  renderBackgroundSliders();
+  save();
+});
+
+async function renderBackground() {
+  renderBackgroundSliders();
+  showBackgroundImage((await browser.storage.local.get(S.BACKGROUND_IMAGE_KEY))[S.BACKGROUND_IMAGE_KEY]);
+}
+
+// ---------------------------------------------------------------- резервные копии
+
+const BACKUP_REASONS = {
+  current: "Текущая сессия",
+  startup: "При запуске браузера",
+  shrink: "Вкладок стало намного меньше",
+  timed: "По расписанию",
+};
+
+function formatBackupTime(ms) {
+  return ms ? new Date(ms).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "неизвестно когда";
+}
+
+function plural(n, one, few, many) {
+  const a = n % 100;
+  const b = n % 10;
+  if (a >= 11 && a <= 14) return many;
+  return b === 1 ? one : b >= 2 && b <= 4 ? few : many;
+}
+
+function describeBackup(b) {
+  let text = `${b.tabs} ${plural(b.tabs, "вкладка", "вкладки", "вкладок")}`;
+  if (b.windows > 1) text += `, ${b.windows} ${plural(b.windows, "окно", "окна", "окон")}`;
+  if (b.groups) text += `, ${b.groups} ${plural(b.groups, "группа", "группы", "групп")}`;
+  return text;
+}
+
+function restoreSummary(r) {
+  if (r.error) return "Восстановление прервано: часть вкладок могла не вернуться.";
+  if (r.failed.length) return `Не удалось вернуть вкладок: ${r.failed.length} из ${r.total}. Firefox не разрешает расширениям открывать такие адреса.`;
+  return "";
+}
+
+async function renderBackups() {
+  const box = document.getElementById("backups");
+  const { backups, report: last } = await browser.runtime.sendMessage({ type: "listBackups" });
+  const note = document.getElementById("backups-report");
+  note.textContent = last ? restoreSummary(last) : "";
+  note.hidden = !note.textContent;
+  box.replaceChildren(
+    ...backups.map((b) => {
+      const row = document.createElement("div");
+      row.className = "backup";
+      row.dataset.key = b.key;
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = describeBackup(b);
+      const sub = document.createElement("small");
+      sub.textContent = `${BACKUP_REASONS[b.reason] || b.reason} · ${formatBackupTime(b.savedAt)}`;
+      info.append(title, sub);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn ghost";
+      button.textContent = "Вернуть";
+      button.addEventListener("click", () => restoreBackupClick(b.key, button));
+      row.append(info, button);
+      return row;
+    })
+  );
+  if (!backups.length) box.textContent = "Копий пока нет.";
+}
+
+async function restoreBackupClick(key, button) {
+  const status = document.getElementById("backups-status");
+  button.disabled = true;
+  try {
+    const r = await browser.runtime.sendMessage({ type: "restoreBackup", key });
+    const opened = r.restored;
+    const summary = restoreSummary(r);
+    status.textContent = summary || (r.total === 0 ? "Копия пуста." : `Готово: ${opened} из ${r.total} вкладок на месте.`);
+    await renderBackups();
+  } catch (err) {
+    status.textContent = "Не получилось: " + err.message;
+    report(err);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // ---------------------------------------------------------------- старт
 
 async function checkContainers() {
@@ -556,7 +752,7 @@ async function checkContainers() {
     renderColors();
     renderToggles();
     renderRules();
-    await Promise.all([renderShortcuts(), checkContainers(), renderPlugins()]);
+    await Promise.all([renderShortcuts(), checkContainers(), renderPlugins(), renderBackups(), renderBackground()]);
   } catch (err) {
     report(err);
   }
