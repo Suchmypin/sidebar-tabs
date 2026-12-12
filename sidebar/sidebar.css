@@ -9,6 +9,7 @@
 :root {
   --radius: var(--radius-control);
   --row-h: var(--size-tab-row);
+  --subgroup-indent: var(--unit-8);
 }
 
 html,
@@ -212,6 +213,7 @@ button:not(:disabled),
 }
 
 .pin {
+  position: relative;
   width: var(--unit-30);
   height: var(--unit-30);
   display: flex;
@@ -253,6 +255,15 @@ button:not(:disabled),
   position: relative;
 }
 
+#rows {
+  container-type: inline-size;
+  --subgroup-indent-limit: 22cqi;
+}
+
+#rows > :is(.tab, .group) {
+  --row-indent: min(var(--group-depth, 0) * var(--subgroup-indent), var(--subgroup-indent-limit));
+}
+
 /* Уходящая строка (FLIP): уже не в раскладке, только гаснет. */
 .leaving {
   pointer-events: none;
@@ -265,12 +276,13 @@ button:not(:disabled),
 }
 
 .tab {
+  --row-space: var(--unit-1);
   height: var(--row-h);
   display: flex;
   align-items: center;
   gap: var(--unit-7);
   padding: 0 var(--unit-2) 0 var(--unit-7);
-  margin: var(--unit-1) var(--unit-4);
+  margin: var(--row-space) var(--unit-4) var(--unit-1);
   border-radius: var(--radius);
   position: relative;
   transition: background-color var(--motion-hover), box-shadow var(--motion-hover);
@@ -290,24 +302,47 @@ button:not(:disabled),
   box-shadow: inset 0 0 0 var(--unit-1) var(--focus-ring);
 }
 
-/* Вкладки группы: отступ и цветная линия группы слева. */
 .tab.in-group {
-  margin-left: var(--unit-13);
+  --row-start: calc(var(--unit-13) + var(--row-indent));
+  margin-inline-start: var(--row-start);
 }
 
-.tab.in-group::before {
-  content: "";
+.group-rails {
   position: absolute;
-  left: calc(-1 * var(--unit-7));
-  top: calc(-1 * var(--unit-1));
-  bottom: calc(-1 * var(--unit-1));
-  width: var(--unit-2);
-  border-radius: var(--radius-tiny);
-  background: color-mix(in srgb, var(--gc, var(--c-grey)) 70%, transparent);
+  inset-block: calc(-1 * var(--row-space)) 0;
+  inset-inline-start: calc(-1 * var(--row-start));
+  pointer-events: none;
 }
 
-.tab.in-group.active::before {
-  background: var(--gc, var(--c-grey));
+/* Каждый отрезок закрывает строку и промежуток над ней. */
+.group-rail {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: min(
+    calc(var(--unit-6) + var(--rail-level) * var(--subgroup-indent)),
+    var(--subgroup-indent-limit)
+  );
+  inline-size: var(--unit-1-5);
+  background: color-mix(in srgb, var(--gc) 50%, transparent);
+}
+
+.group-rail.root {
+  inline-size: var(--unit-2);
+  background: color-mix(in srgb, var(--gc) 70%, transparent);
+}
+
+.group-rail.start {
+  border-start-start-radius: var(--radius-tiny);
+  border-start-end-radius: var(--radius-tiny);
+}
+
+.group-rail.end {
+  border-end-start-radius: var(--radius-tiny);
+  border-end-end-radius: var(--radius-tiny);
+}
+
+.tab.active > .group-rails > .group-rail:last-child {
+  background: var(--gc);
 }
 
 .fav {
@@ -589,12 +624,16 @@ button:not(:disabled),
 /* ---------- заголовок группы ---------- */
 
 .group {
+  --row-space: var(--unit-4);
+  --row-start: calc(var(--unit-4) + var(--row-indent));
   height: var(--unit-22);
   display: flex;
   align-items: center;
   gap: var(--unit-4);
   padding: 0 var(--unit-2) 0 var(--unit-4);
-  margin: var(--unit-4) var(--unit-4) var(--unit-1);
+  margin: var(--row-space) var(--unit-4) var(--unit-1);
+  margin-inline-start: var(--row-start);
+  position: relative;
   border-radius: var(--radius);
   transition: background-color var(--motion-hover);
 }
@@ -794,27 +833,50 @@ button:not(:disabled),
   opacity: 0.4;
 }
 
-.tab.drop-before,
-.group.drop-before {
-  box-shadow: inset 0 var(--unit-2) 0 var(--accent);
+#rows > :is(.drop-before, .drop-after)::before,
+.pin:is(.drop-before, .drop-after)::before {
+  content: "";
+  position: absolute;
+  background: var(--accent);
+  border-radius: var(--radius-tiny);
+  pointer-events: none;
+  z-index: 1;
 }
 
-.tab.drop-after,
-.group.drop-after {
-  box-shadow: inset 0 calc(-1 * var(--unit-2)) 0 var(--accent);
+#rows > :is(.drop-before, .drop-after)::before {
+  inset-inline: var(--unit-2);
+  block-size: var(--unit-2);
 }
 
-.pin.drop-before {
-  box-shadow: inset var(--unit-2) 0 0 var(--accent);
+#rows > .drop-before::before {
+  inset-block-start: calc(-1 * (var(--row-space) + var(--unit-2)) / 2);
 }
 
-.pin.drop-after {
-  box-shadow: inset calc(-1 * var(--unit-2)) 0 0 var(--accent);
+#rows > .drop-after::before {
+  inset-block-end: calc(-1 * (var(--drop-gap, var(--unit-1)) + var(--unit-2)) / 2);
 }
 
-.drop-onto {
-  outline: var(--unit-1-5) dashed var(--accent);
-  outline-offset: calc(-1 * var(--unit-1-5));
+#rows > .drop-after:has(+ .group[data-key]) {
+  --drop-gap: var(--unit-4);
+}
+
+.pin:is(.drop-before, .drop-after)::before {
+  inset-block: var(--unit-2);
+  inline-size: var(--unit-2);
+}
+
+.pin.drop-before::before {
+  left: 0;
+}
+
+.pin.drop-after::before {
+  right: 0;
+}
+
+.drop-onto,
+.tab.drop-nest {
+  outline: var(--unit-1) solid var(--accent);
+  outline-offset: calc(-1 * var(--unit-1));
   background: var(--selected);
 }
 

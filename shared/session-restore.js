@@ -51,8 +51,8 @@
     return result;
   }
 
-  function createSessionExecutor(browser, planner) {
-    const { isContainerStore, looksLikeFreshUrl, isPlaceholderTab, isTransientTab, isGroupedTab, sessionTabKey, planRestore } = planner;
+  function createSessionExecutor(browser, planner, restoreGroupParents = () => {}) {
+    const { isContainerStore, looksLikeFreshUrl, isPlaceholderTab, isTransientTab, isGroupedTab, sessionTabKey, planRestore, matchGroups } = planner;
 
     // Свойства tabs.create по правилам Firefox (parent/ext-tabs.js). Он отклоняет:
     //   discarded вместе с active, с pinned, с about:-адресом;
@@ -209,8 +209,9 @@
     // перезапуска не значит ничего), а к позиции в winData.groups — здесь он
     // переводится обратно в id только что созданных вкладок.
     async function restoreGroupsInWindow(winData, createdTabs, windowId, existingGroups = new Map(), signal) {
-      if (!winData.groups || winData.groups.length === 0) return;
-      if (typeof browser.tabs.group !== "function") return; // старый Firefox без API групп
+      const groups = new Map(existingGroups);
+      if (!winData.groups || winData.groups.length === 0) return groups;
+      if (typeof browser.tabs.group !== "function") return groups; // старый Firefox без API групп
 
       const tabIdsByGroupKey = new Map();
       for (const t of createdTabs) {
@@ -236,6 +237,7 @@
           // ставятся отдельным tabGroups.update уже созданной группе.
           const groupOptions = windowId === undefined ? { tabIds } : { tabIds, createProperties: { windowId } };
           const groupId = await restoreStep(signal, () => browser.tabs.group(groupOptions));
+          groups.set(groupKey, groupId);
           const props = {};
           if (typeof meta.title === "string") props.title = meta.title;
           if (typeof meta.color === "string") props.color = meta.color;
@@ -256,6 +258,7 @@
           console.error("[sidebar-tabs] failed to restore tab group", groupKey, err);
         }
       }
+      return groups;
     }
 
     // Браузер открывается на пустой вкладке, а не на одной из сессии: ничего не
@@ -282,6 +285,10 @@
         : savedSession;
       const openWindows = initialWindow ? [initialWindow, ...otherWindows] : otherWindows;
       const plans = planRestore(session, openWindows, initialWindow, { allowUnmatchedPinned: startOnBlank });
+      const needsExistingLinks = session.windows.some((win) => win.groups?.some((group) => group?.parentKey !== undefined));
+      const openTabsById = needsExistingLinks
+        ? new Map(openWindows.flatMap((win) => (win.tabs || []).map((tab) => [tab.id, { ...tab, windowId: win.id }])))
+        : new Map();
       const sessionKeys = new Set(session.windows.flatMap((w) => w.tabs.map(sessionTabKey)));
       const startPlaceholders = startOnBlank ? (initialWindow.tabs || []).filter(isPlaceholderTab) : [];
       // Активная вкладка, которой нет в снимке, — это ссылка, с которой запустили
@@ -302,8 +309,12 @@
         const winData = session.windows[i];
         const plan = plans[i];
         const missing = winData.tabs.filter((_, j) => !plan.skip.has(j));
+        const matched = needsExistingLinks ? matchGroups(winData, plan.existing, openTabsById) : new Map();
         report.restored += plan.skip.size;
-        if (missing.length === 0) continue;
+        if (missing.length === 0) {
+          if (matched.size) await restoreStep(signal, () => restoreGroupParents(winData.groups, matched));
+          continue;
+        }
 
         const target = i === 0 && initialWindow;
         // При старте заглушки не занимаем: одна станет стартовой вкладкой.
@@ -344,7 +355,9 @@
             const tab = (targetWindow.tabs || []).find((t) => t.id === id);
             if (groupKey !== undefined && tab && tab.groupId > -1) existingGroups.set(groupKey, tab.groupId);
           }
-          await restoreGroupsInWindow(winData, createdTabs, targetWindow.id, existingGroups, signal);
+          const restored = await restoreGroupsInWindow(winData, createdTabs, targetWindow.id, existingGroups, signal);
+          for (const [key, id] of restored) matched.set(key, { id, windowId: targetWindow.id });
+          if (matched.size) await restoreStep(signal, () => restoreGroupParents(winData.groups, matched));
         } catch (err) {
           signal?.throwIfAborted();
           console.error("[sidebar-tabs] failed to restore window", i, err);

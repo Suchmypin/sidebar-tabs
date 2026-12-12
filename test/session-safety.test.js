@@ -417,6 +417,30 @@ test("старт: основной снимок повреждён — берё�
   assert.equal(browser.__calls.tabsCreate[0].url, "https://new.com/");
 });
 
+test("старт: восстанавливает вложенность у групп, которые Firefox уже открыл", async () => {
+  const original = {
+    windows: [{
+      tabs: [saved("https://a.com/", { groupKey: 0 }), saved("https://b.com/", { groupKey: 1 })],
+      groups: [{ title: "Родитель" }, { title: "Потомок", parentKey: 0 }],
+    }],
+  };
+  const browser = createMockBrowser({ initialStorage: { lastSession: original }, withTabGroups: true });
+  const stored = {};
+  browser.storage.session = { get: async () => stored, set: async (data) => Object.assign(stored, data) };
+  browser.__windowsGetAllImpl = async () => [openWin([
+    openTab(10, "https://a.com/", { groupId: 100 }),
+    openTab(20, "https://b.com/", { groupId: 200 }),
+  ])];
+  browser.__tabGroupsQueryImpl = async () => [{ id: 100, title: "Родитель" }, { id: 200, title: "Потомок" }];
+  const bg = load(browser);
+
+  await bg.checkAndRestoreOnStartup();
+  await flush();
+  assert.deepEqual(stored.tabGroupParents, [[200, 100]]);
+  assert.equal(browser.__calls.tabsGroup.length, 0);
+  assert.equal(browser.__storageData.lastSession.windows[0].groups[1].parentKey, 0);
+});
+
 test("старт: мусорные вкладки в снимке пропускаются, хорошие возвращаются", async () => {
   const browser = createMockBrowser({
     initialStorage: { lastSession: { windows: [null, { tabs: "нет" }, { tabs: [null, { title: "без адреса" }, saved("https://a.com/", { active: true })] }] } },

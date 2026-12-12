@@ -66,6 +66,51 @@ test("buildLayout: не мутирует входной массив", () => {
   assert.deepEqual(tabs.map((t) => t.id), [2, 1]);
 });
 
+test("buildLayout: подгруппы идут за родителем, сворачивание оставляет только активную ветку", () => {
+  const tabs = [
+    tab(30, 0, { groupId: 30, active: true }),
+    tab(10, 1, { groupId: 10 }),
+    tab(20, 2, { groupId: 20 }),
+    tab(40, 3, { groupId: 40 }),
+  ];
+  const parents = new Map([[20, 10], [30, 20], [40, 10]]);
+  const native = groups({ id: 10 }, { id: 20 }, { id: 30 }, { id: 40 });
+  assert.deepEqual(shape(buildLayout(tabs, native, parents).rows), ["g10:1", "t10", "g20:1", "t20", "g30:1", "t30", "g40:1", "t40"]);
+  native.get(10).collapsed = true;
+  const { rows } = buildLayout(tabs, native, parents);
+  assert.deepEqual(shape(rows), ["g10:1", "g20:1", "g30:1", "t30"]);
+  assert.deepEqual(rows.map((row) => row.depth), [0, 1, 2, 2]);
+});
+
+test("иерархия групп запрещает цикл и поднимает детей исчезнувшей группы", async () => {
+  const { createGroupHierarchy } = require("../shared/group-tree.js");
+  const tree = createGroupHierarchy(null, () => {});
+  await tree.set(2, 1);
+  await tree.set(3, 2);
+  await assert.rejects(() => tree.set(1, 3), /вложена в свою подгруппу/);
+  await tree.remove(2);
+  assert.deepEqual([...(await tree.get())], [[3, 1]]);
+});
+
+test("папка без своих вкладок сохраняет ветку и порядок при возвращении вкладки", async () => {
+  const { createGroupHierarchy } = require("../shared/group-tree.js");
+  const tree = createGroupHierarchy(null, () => {});
+  await tree.set(20, 10, 0.5);
+  await tree.remove(10, { id: 10, folder: true });
+  const folders = (await tree.getLayout()).folders;
+  const native = groups(folders.get(10), { id: 20 });
+  const tabs = [tab(1, 0, { groupId: 20 })];
+  assert.deepEqual(shape(buildLayout(tabs, native, await tree.get()).rows), ["g10:0", "g20:1", "t1"]);
+  await tree.materialize(10, 11);
+  assert.deepEqual([...(await tree.get())], [[20, 11]]);
+  assert.equal((await tree.getLayout()).positions.get(20), 0.5);
+  assert.equal((await tree.getLayout()).folders.size, 0);
+  await tree.remove(11, { id: 11, folder: true });
+  await tree.remove(20);
+  assert.deepEqual([...(await tree.get())], []);
+  assert.equal((await tree.getLayout()).folders.size, 0);
+});
+
 // ---------------------------------------------------------------- planDrop
 
 test("planDrop: бросок на середину вкладки вне группы создаёт новую группу с ней", () => {
@@ -75,10 +120,11 @@ test("planDrop: бросок на середину вкладки вне гру�
   assert.deepEqual(plan.anchor, { tabId: 1, side: "after" });
 });
 
-test("planDrop: бросок на середину вкладки в группе — вступление в её группу", () => {
+test("planDrop: бросок на середину вкладки в группе создаёт подгруппу", () => {
   const tabs = byId([tab(1, 0, { groupId: 5 }), tab(2, 1)]);
   const plan = planDrop([2], { kind: "tab", tabId: 1, zone: "onto" }, tabs);
-  assert.deepEqual(plan.group, { type: "join", groupId: 5 });
+  assert.deepEqual(plan.group, { type: "subgroup", withTabId: 1 });
+  assert.equal(plan.anchor, null);
 });
 
 test("planDrop: before/after вкладки принимают её принадлежность группе", () => {
@@ -171,6 +217,12 @@ test("dropZone: края строки — вставка, середина — �
   assert.equal(dropZone(2, 24, true), "before");
   assert.equal(dropZone(12, 24, true), "onto");
   assert.equal(dropZone(22, 24, true), "after");
+  assert.equal(dropZone(7, 24, true), "before");
+  assert.equal(dropZone(17, 24, true), "after");
+  assert.equal(dropZone(9, 24, true, "before"), "before");
+  assert.equal(dropZone(10, 24, true, "before"), "onto");
+  assert.equal(dropZone(7, 24, true, "onto"), "onto");
+  assert.equal(dropZone(15, 24, true, "after"), "after");
   assert.equal(dropZone(11, 24, false), "before");
   assert.equal(dropZone(13, 24, false), "after");
 });
@@ -183,7 +235,7 @@ test("planDrop: верхний край заголовка группы — вн
   assert.deepEqual(plan, { ids: [4], group: { type: "ungroup" }, anchor: { tabId: 2, side: "before" } });
 });
 
-test("planDrop: середина/низ заголовка группы — вступление в группу", () => {
+test("planDrop: середина заголовка группы — вступление в группу", () => {
   const tabs = byId([tab(1, 0, { groupId: 5 }), tab(2, 1)]);
   assert.deepEqual(planDrop([2], { kind: "group", groupId: 5, zone: "onto" }, tabs).group, { type: "join", groupId: 5 });
 });
@@ -216,10 +268,14 @@ test("planGroupDrop: рядом с вкладкой вне групп — пря
   assert.deepEqual(plan, { groupId: 5, memberIds: [3, 4], anchor: { tabId: 8, side: "after" } });
 });
 
-test("planGroupDrop: цель внутри чужой группы притягивается к её краю", () => {
+test("planGroupDrop: края вкладки размещают подгруппу между вкладками родителя", () => {
   const tabs = layoutWithGroups();
-  assert.deepEqual(planGroupDrop(5, { kind: "tab", tabId: 7, zone: "before" }, tabs).anchor, { tabId: 6, side: "before" });
-  assert.deepEqual(planGroupDrop(5, { kind: "tab", tabId: 6, zone: "after" }, tabs).anchor, { tabId: 7, side: "after" });
+  const before = planGroupDrop(5, { kind: "tab", tabId: 7, zone: "before" }, tabs);
+  const after = planGroupDrop(5, { kind: "tab", tabId: 6, zone: "after" }, tabs);
+  assert.deepEqual(before, { groupId: 5, memberIds: [3, 4], parentId: 7, position: 1, anchor: null });
+  assert.deepEqual(after, before);
+  const { rows } = buildLayout([...tabs.values()], groups({ id: 5 }, { id: 7 }), new Map([[5, 7]]), new Map([[5, 1]]));
+  assert.deepEqual(shape(rows).slice(shape(rows).indexOf("g7:2"), -1), ["g7:2", "t6", "g5:2", "t3", "t4", "t7"]);
 });
 
 test("planGroupDrop: на заголовок чужой группы — перед ней или после неё", () => {

@@ -180,6 +180,7 @@ function updateRowProgress(el, s) {
 }
 
 function renderPlayer() {
+  const previous = playerRows;
   playerRows = mediaRows(state.media);
   $player.hidden = playerRows.length === 0;
 
@@ -203,7 +204,7 @@ function renderPlayer() {
   for (const id of state.otherTabs.keys()) {
     if (!playerRows.some((s) => s.tabId === id)) state.otherTabs.delete(id);
   }
-  syncWheel();
+  syncWheel(previous);
   updateDeck();
 
   updatePlayerTick();
@@ -732,10 +733,9 @@ function wheelMode() {
   return playerRows.length >= 2;
 }
 
-// Список строк изменился: в центре остаётся та же вкладка (новый плеер,
-// вставший наверх, не должен сдвигать то, что сейчас слушают). Самый
-// первый раз — в центр то, что играет.
-function syncWheel() {
+// Индекс выбранной вкладки может измениться прямо во время поворота.
+// Смещаем координаты пружины вместе со строкой, сохраняя скорость.
+function syncWheel(previous) {
   const wheel = wheelMode();
   $player.classList.toggle("wheel", wheel);
   $player.classList.toggle("wheel-tall", playerRows.length >= 4);
@@ -747,18 +747,28 @@ function syncWheel() {
     layoutWheel();
     return;
   }
-  let index = playerRows.findIndex((r) => r.tabId === wheelCenterTab);
-  if (index === -1) {
-    index = wheelCenterTab === null ? Math.max(0, playerRows.findIndex((r) => r.playing)) : Math.min(wheelTarget, playerRows.length - 1);
-  }
-  if (index !== wheelTarget) {
-    const shift = index - wheelTarget;
-    stopWheel();
-    wheelPos.jump(wheelPos.get() + shift);
+  const index = playerRows.findIndex((r) => r.tabId === wheelCenterTab);
+  if (index !== -1 && index !== wheelTarget) {
+    wheelPos.shift(index - wheelTarget);
     wheelTarget = index;
-    spinTo(index);
   }
-  wheelCenterTab = playerRows[index].tabId;
+
+  const isPlaying = (row) => row?.playing && tabById(row.tabId)?.discarded !== true;
+  let target = index;
+  if (!isPlaying(playerRows[index])) {
+    const alreadyPlaying = new Set(previous.filter(isPlaying).map((row) => row.tabId));
+    const started = playerRows.findIndex((row) => isPlaying(row) && !alreadyPlaying.has(row.tabId));
+    if (started !== -1) target = started;
+  }
+  if (target === -1) target = Math.min(wheelTarget, playerRows.length - 1);
+
+  if (previous.length === 0) {
+    wheelPos.jump(target);
+    wheelTarget = target;
+  } else if (target !== wheelTarget) {
+    spinTo(target);
+  }
+  wheelCenterTab = playerRows[target].tabId;
   layoutWheel();
 }
 
@@ -791,6 +801,7 @@ function spinBy(steps) {
 function layoutWheel() {
   const wheel = wheelMode();
   const pos = wheelPos.get();
+  const center = Math.max(0, Math.min(playerRows.length - 1, Math.round(pos)));
   for (let i = 0; i < playerRows.length; i++) {
     const el = playerEls.get(sessionKey(playerRows[i]));
     if (!el) continue;
@@ -806,6 +817,7 @@ function layoutWheel() {
     const ad = Math.abs(d);
     if (ad > WHEEL_VISIBLE) {
       el.style.visibility = "hidden";
+      el.classList.remove("center");
       continue;
     }
     el.style.visibility = "";
@@ -815,7 +827,7 @@ function layoutWheel() {
       ad < 0.002
         ? "none"
         : `translateZ(${-WHEEL_RADIUS}px) rotateX(${(-d * WHEEL_STEP_DEG).toFixed(2)}deg) translateZ(${WHEEL_RADIUS}px) scale(${(1 - Math.min(ad, 3) * 0.07).toFixed(3)})`;
-    el.classList.toggle("center", ad < 0.5);
+    el.classList.toggle("center", i === center);
   }
 }
 

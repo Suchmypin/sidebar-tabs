@@ -458,6 +458,31 @@ scenario("панель: прокрутка плеера плавно смеши�
   for (const tab of [first, second, third]) await cmd("close", { tabId: tab });
 }, { needsAudible: true });
 
+scenario("панель: барабан переключается с оставшегося на паузе трека на новый плеер", async () => {
+  await ensurePanel();
+  const old = await openPage("player", "mode=detached&meta=1&handlers=1");
+  const row = await waitFor("старый трек играет", (state) => rowOf(state, old)?.playing && rowOf(state, old));
+  await cmd("control", { tabId: old, frameId: row.frameId, action: "toggle" });
+  await waitFor("старый трек остался на паузе", (state) => rowOf(state, old)?.playing === false);
+  await cmd("uiActivate");
+  await waitUi("старый трек в центре", (rows) => rows.some((r) => r.tab === old && r.center && r.playIcon === "play"));
+
+  const fresh = await openPage("player", "mode=detached&meta=1&handlers=1");
+  await waitFor("новый трек играет", (state) => rowOf(state, fresh)?.playing);
+  await cmd("uiActivate");
+  const centered = (rows, tab) => rows.filter((r) => r.center).length === 1 && rows.some((r) => r.center && r.tab === tab);
+  await waitUi("новый трек занял центр", (rows) => rows.length === 2 && centered(rows, fresh));
+  await waitCmd("барабан закончил поворот", "uiQuery", { selector: "#player" }, ([player]) =>
+    player.cls.includes("wheel") && !player.cls.includes("spinning"));
+
+  await cmd("uiWheel", { selector: "#player-list", deltaY: 60 });
+  await waitUi("колесо вернуло старый трек в центр", (rows) => centered(rows, old));
+  await cmd("uiWheel", { selector: "#player-list", deltaY: -60 });
+  await waitUi("колесо снова выбрало новый трек", (rows) => centered(rows, fresh));
+  await cmd("close", { tabId: fresh });
+  await cmd("close", { tabId: old });
+});
+
 scenario("панель: сайт проигнорировал паузу — значок возвращается к правде", async () => {
   await ensurePanel();
   const tab = await openPage("player", "mode=detached&meta=1&handlers=1&ignore=1");
@@ -1190,6 +1215,233 @@ scenario("перезапуск: параллельный ручной возвр
   check(after.some((t) => t.id === otherPin && t.pinned), "другая закреплённая осталась на месте", after);
   for (const url of urls) check(after.filter((t) => t.url === url).length === 1, "копий нет: " + url, after);
   await cmd("close", { tabId: otherPin });
+});
+
+scenario("перезапуск: подгруппы создаются через меню и возвращаются из копии", async () => {
+  await cmd("soloWindow");
+  panelOpened = false;
+  const panelWindow = await cmd("uiOpen");
+  panelOpened = true;
+  const titles = ["Проект", "Раздел", "Задача"];
+  const urls = titles.map((_, i) => page("blank", "nested=" + i));
+  const rootTab = await cmd("open", { url: urls[0], windowId: panelWindow, active: false });
+  const root = await cmd("groupTabs", { tabIds: [rootTab], title: titles[0] });
+  const header = (gid) => `[data-gid="${gid}"]`;
+  const create = async (parent, depth) => {
+    await cmd("uiActivate");
+    await waitCmd("родитель в панели", "uiQuery", { selector: header(parent) }, (rows) => rows.length === 1);
+    await cmd("uiContext", { selector: header(parent) });
+    await cmd("uiMenuClick", { label: "Создать подгруппу" });
+    await cmd("uiActivate");
+    const matches = await waitCmd("новая подгруппа доступна для переименования", "uiQuery",
+      { selector: `.group[data-depth="${depth}"]:has(.rename)` }, (rows) => rows.length === 1);
+    const gid = Number(matches[0].data.gid);
+    await cmd("uiRenameGroup", { groupId: gid, title: titles[depth] });
+    const tabs = await cmd("tabsAll");
+    const created = tabs.find((tab) => tab.groupId === gid);
+    await cmd("navigate", { tabId: created.id, url: urls[depth] });
+    return gid;
+  };
+  const child = await create(root, 1);
+  const leaf = await create(child, 2);
+  const childTab = (await cmd("tabsAll")).find((tab) => tab.groupId === child);
+  check((await cmd("uiDrag", { from: header(leaf), to: `[data-key="t${childTab.id}"]`, position: 0.1 })).includes("drop-before"),
+    "показано место подгруппы перед вкладкой", null);
+  const railSelector = `${header(leaf)} .group-rail`;
+  await waitCmd("у заголовка третьего уровня видны обе родительские линии", "uiQuery",
+    { selector: railSelector, geometry: true }, (rows) => rows.length === 2 && rows[0].rect.right < rows[1].rect.left);
+  await cmd("activate", { tabId: rootTab });
+  await cmd("uiActivate");
+  await cmd("uiClick", { selector: header(root), detail: 1 });
+  await waitCmd("сворачивание прячет подгруппы", "uiQuery", { selector: header(leaf) }, (rows) => !rows.length);
+  await waitCmd("линии свёрнутой ветки исчезли", "uiQuery", { selector: "#rows .group-rail" }, (rows) =>
+    rows.length === 0 || (rows.length === 1 && rows[0].cls.includes("start end")));
+  await cmd("uiClick", { selector: header(root), detail: 1 });
+  await waitCmd("разворачивание возвращает подгруппы", "uiQuery", { selector: header(leaf) }, (rows) => rows.length === 1);
+
+  const savedTree = (session) => session?.windows.some((win) => titles.every((title, depth) => {
+    const group = win.groups.find((entry) => entry.title === title);
+    return group && (depth !== 2 || Math.floor(group.parentPosition) === 0) &&
+      (depth === 0 ? group.parentKey === undefined : win.groups[group.parentKey]?.title === titles[depth - 1]);
+  }));
+  await waitCmd("дерево записано в снимок", "storage", { key: "lastSession" }, (session) =>
+    savedTree(session) && session.windows.some((win) => win.groups.some((group) => group.title === titles[0] && !group.collapsed)));
+  await restartFirefox("close");
+  const treeTabs = async () => {
+    const tabs = await waitCmd("все вкладки дерева открыты", "tabsAll", {}, (all) =>
+      urls.every((url) => all.some((tab) => tab.url === url && tab.groupId > -1)), 25000);
+    return urls.map((url) => tabs.find((tab) => tab.url === url));
+  };
+  const checkLinks = (tabs) => waitCmd("связи привязаны к текущим группам", "groupLinks", {}, (links) =>
+    tabs.slice(1).every((tab, i) => links.some(([id, parent]) => id === tab.groupId && parent === tabs[i].groupId)));
+  const restored = await treeTabs();
+  await checkLinks(restored);
+
+  const { backups } = await cmd("listBackups");
+  let backupKey;
+  for (const backup of backups.filter((entry) => entry.reason === "startup")) {
+    if (savedTree(await cmd("storage", { key: backup.key }))) {
+      backupKey = backup.key;
+      break;
+    }
+  }
+  check(backupKey, "найдена резервная копия дерева", backups);
+  for (const tab of restored) await cmd("close", { tabId: tab.id });
+  await cmd("restoreBackupTwice", { key: backupKey });
+  const returned = await treeTabs();
+  await checkLinks(returned);
+  await waitCmd("ручной возврат сохранил дерево", "storage", { key: "lastSession" }, savedTree);
+
+  const returnedLeaf = returned[2].groupId;
+  await cmd("uiOpen", { windowId: returned[2].windowId });
+  panelOpened = true;
+  await waitCmd("восстановленная подгруппа видна на втором уровне", "uiQuery",
+    { selector: `${header(returnedLeaf)}[data-depth="2"]` }, (rows) => rows.length === 1).catch(async (err) => {
+    throw new Error(err.message + "\n    видимые группы: " + JSON.stringify(await cmd("uiQuery", { selector: ".group" })));
+  });
+  await waitCmd("подгруппа восстановлена перед вкладкой родителя", "uiQuery",
+    { selector: `${header(returnedLeaf)} + [data-key="t${returned[2].id}"] + [data-key="t${returned[1].id}"]` },
+    (rows) => rows.length === 1);
+  await cmd("uiContext", { selector: header(returnedLeaf) });
+  await cmd("uiMenuClick", { label: "Переместить на уровень выше" });
+  await waitCmd("подгруппа поднялась на один уровень", "uiQuery",
+    { selector: `${header(returnedLeaf)}[data-depth="1"]` }, (rows) => rows.length === 1);
+});
+
+scenario("перезапуск: родитель с подгруппой сохраняется без пустой вкладки", async () => {
+  await cmd("soloWindow");
+  const windowId = await cmd("uiOpen");
+  panelOpened = true;
+  const urls = ["a", "b"].map((id) => page("blank", "folderOnly=" + id));
+  const a = await cmd("open", { url: urls[0], windowId, active: false });
+  const b = await cmd("open", { url: urls[1], windowId, active: false });
+  const root = await cmd("groupTabs", { tabIds: [a, b], title: "Только подгруппы", color: "red" });
+  const inWindow = async () => (await cmd("tabsAll")).filter((tab) => tab.windowId === windowId).map((tab) => tab.id).sort();
+  const before = await inWindow();
+  await waitCmd("обе вкладки видны", "uiQuery",
+    { selector: `[data-key="t${a}"], [data-key="t${b}"]` }, (rows) => rows.length === 2);
+  await cmd("uiDrag", { from: `[data-key="t${b}"]`, to: `[data-key="t${a}"]`, position: 0.5 });
+  const child = await waitCmd("подгруппа создана без собственных вкладок у родителя", "uiQuery",
+    { selector: `[data-gid="${root}"] + .group[data-depth="1"]` }, (rows) => rows.length === 1);
+  await cmd("uiRenameGroup", { groupId: Number(child[0].data.gid), title: "Вложенные вкладки" });
+  check((await inWindow()).join() === before.join(), "в Firefox не добавилась лишняя вкладка", await inWindow());
+  const rootSelector = `[data-gid="${root}"]`;
+  await cmd("uiClick", { selector: rootSelector, detail: 1 });
+  await waitCmd("родитель без вкладок сворачивается", "uiQuery",
+    { selector: rootSelector + ".collapsed" }, (rows) => rows.length === 1);
+  await cmd("uiClick", { selector: rootSelector, detail: 1 });
+  await waitCmd("снимок сохраняет папку и обе вкладки в подгруппе", "storage", { key: "lastSession" }, (session) =>
+    session?.windows.some((win) => {
+      const parent = win.groups.findIndex((group) => group.title === "Только подгруппы" && group.folder && !group.collapsed);
+      return parent >= 0 && win.tabs.filter((tab) => urls.includes(tab.url)).length === 2 &&
+        !win.tabs.some((tab) => tab.groupKey === parent) &&
+        win.groups.some((group) => group.title === "Вложенные вкладки" && group.parentKey === parent);
+    }));
+
+  await restartFirefox("close");
+  const tabs = await waitCmd("вкладки подгруппы восстановились", "tabsAll", {}, (rows) =>
+    rows.filter((tab) => urls.includes(tab.url) && tab.groupId > -1).length === 2, 25000);
+  const nested = tabs.find((tab) => urls.includes(tab.url));
+  await cmd("uiOpen", { windowId: nested.windowId });
+  panelOpened = true;
+  const link = await waitCmd("родитель восстановлен над подгруппой", "uiQuery",
+    { selector: `.group[data-depth="0"]:has(+ [data-gid="${nested.groupId}"][data-depth="1"])` },
+    (rows) => rows.length === 1 && rows[0].text.includes("Только подгруппы"));
+  const folderId = link[0].data.gid;
+  await cmd("uiContext", { selector: `[data-gid="${folderId}"]` });
+  await cmd("uiMenuClick", { label: "Новая вкладка в группе" });
+  await cmd("uiActivate");
+  const materialized = await waitCmd("папка снова стала группой с вкладкой", "uiQuery",
+    { selector: `.group[data-depth="0"]:has(+ [data-gid="${nested.groupId}"], + .tab + [data-gid="${nested.groupId}"])` },
+    (rows) => rows.length === 1 && rows[0].data.gid !== folderId && rows[0].text.includes("Только подгруппы"));
+  const nativeParentId = Number(materialized[0].data.gid);
+  await waitCmd("подгруппа осталась в родителе после добавления вкладки", "groupLinks", {}, (links) =>
+    links.some(([id, parent]) => id === nested.groupId && parent === nativeParentId));
+  const direct = (await cmd("tabsAll")).find((tab) => tab.groupId === nativeParentId);
+  check(direct, "новая вкладка создана в родителе", direct);
+  await cmd("close", { tabId: direct.id });
+  await waitCmd("родитель снова хранится как папка без вкладок", "storage", { key: "lastSession" }, (session) =>
+    session?.windows.some((win) => win.groups.some((group) => group.title === "Только подгруппы" && group.folder)));
+  await waitCmd("закрытие последней собственной вкладки сохраняет родителя", "uiQuery",
+    { selector: `[data-gid="${nativeParentId}"] + [data-gid="${nested.groupId}"][data-depth="1"]` },
+    (rows) => rows.length === 1);
+});
+
+scenario("перетаскивание: вкладки создают подгруппу, группа переносится вместе с потомками", async () => {
+  await cmd("soloWindow");
+  const windowId = await cmd("uiOpen");
+  panelOpened = true;
+  const [first, second, outside, left, right] = await Promise.all(["a", "b", "c", "d", "e"].map((id) =>
+    cmd("open", { url: page("blank", "dragTree=" + id), windowId, active: false })));
+  const parent = await cmd("groupTabs", { tabIds: [first, second, left, right], title: "Родитель" });
+  const target = await cmd("groupTabs", { tabIds: [outside], title: "Цель" });
+  const peerTab = await cmd("open", { url: page("blank", "dragTree=f"), windowId, active: false });
+  const peer = await cmd("groupTabs", { tabIds: [peerTab], title: "Соседняя подгруппа" });
+  const tab = (id) => `[data-key="t${id}"]`;
+  const group = (id) => `[data-gid="${id}"]`;
+  const visible = (selector) => waitCmd("строка отрисована", "uiQuery", { selector }, (rows) => rows.length === 1);
+  const drag = (from, to, position = 0.5) => cmd("uiDrag", { from, to, position });
+  await visible(tab(first));
+  await visible(tab(second));
+  check((await drag(tab(second), tab(first))).includes("drop-nest"), "показано создание подгруппы", null);
+  const childRows = await visible(".group[data-depth='1']");
+  const child = Number(childRows[0].data.gid);
+  await waitCmd("обе вкладки в подгруппе, родитель сохранился", "tabsAll", {}, (tabs) =>
+    [first, second].every((id) => tabs.some((entry) => entry.id === id && entry.groupId === child)) &&
+    tabs.some((entry) => entry.groupId === parent));
+  await cmd("uiRenameGroup", { groupId: child, title: "Подгруппа" });
+  const [before, after] = (await cmd("tabsAll")).filter((entry) => entry.groupId === parent).sort((a, b) => a.index - b.index);
+  const hover = await cmd("uiDrag", { from: group(child), to: tab(after.id), hover: [
+    { position: 0.29 }, { position: 0.37 }, { position: 0.49 }, { position: 0.30 },
+    { position: 0.23, gutter: true }, { position: 0.37, gutter: true },
+  ] });
+  check(hover.map((cls) => cls.match(/drop-\w+/)?.[0]).join() ===
+    ["drop-before", "drop-before", "drop-onto", "drop-onto", "drop-before", "drop-before"].join(),
+  "линия держится у границы, в отступе и при броске", hover);
+  await visible(`${tab(before.id)} + ${group(child)} + ${tab(first)} + ${tab(second)} + ${tab(after.id)}, ${tab(before.id)} + ${group(child)} + ${tab(second)} + ${tab(first)} + ${tab(after.id)}`);
+  const branch = [tab(before.id), group(child), tab(first), tab(second), tab(after.id)];
+  const continuous = (rows) => rows.every(({ rect }, index) => {
+    const previous = rows[index - 1]?.rect;
+    return rect.width > 0 && rect.height > 0 &&
+      (!previous || (Math.abs(rect.left - previous.left) < 0.1 && Math.abs(rect.top - previous.bottom) < 0.1));
+  });
+  const rootRails = await waitCmd("линия родителя непрерывна до вкладки после подгруппы", "uiQuery",
+    { selector: branch.map((selector) => selector + " .group-rail.root").join(", "), geometry: true },
+    (rows) => rows.length === 5 && continuous(rows) && rows[4].cls.includes("end"));
+  await waitCmd("линия подгруппы тоньше, правее и заканчивается на её вкладках", "uiQuery",
+    { selector: branch.map((selector) => selector + " .group-rail:not(.root)").join(", "), geometry: true },
+    (rows) => rows.length === 2 && continuous(rows) && rows[0].rect.width < rootRails[0].rect.width &&
+      rows[0].rect.left > rootRails[0].rect.right && rows[1].cls.includes("end"));
+  const treeOrder = (keys) => waitCmd("вкладки и подгруппа заняли нужный порядок", "uiQuery",
+    { selector: `${tab(before.id)}, ${tab(after.id)}, ${group(child)}` },
+    (rows) => rows.map((row) => row.data.key).join() === keys.join());
+  const gap = await cmd("uiDrag", { from: tab(after.id), to: group(child), hover: [
+    { position: 0.28 }, { position: -0.07, gutter: true, leave: true },
+  ] });
+  check(gap.every((cls) => cls.includes("drop-before")), "линия сохраняется в зазоре после ложного ухода", gap);
+  await treeOrder([`t${before.id}`, `t${after.id}`, `g${child}`]);
+  await drag(tab(before.id), group(child), 0.9);
+  await treeOrder([`t${after.id}`, `g${child}`, `t${before.id}`]);
+  await visible(group(peer));
+  await drag(group(peer), group(child), 0.1);
+  const siblings = (firstGroup, secondGroup) => waitCmd("соседние подгруппы поменялись местами внутри промежутка", "uiQuery",
+    { selector: `${tab(after.id)}, ${group(child)}, ${group(peer)}, ${tab(before.id)}` },
+    (rows) => rows.map((row) => row.data.key).join() === [`t${after.id}`, `g${firstGroup}`, `g${secondGroup}`, `t${before.id}`].join());
+  await siblings(peer, child);
+  await drag(group(peer), group(child), 0.9);
+  await siblings(child, peer);
+
+  await visible(group(target));
+  check((await drag(group(parent), group(target))).includes("drop-onto"), "показано вложение группы", null);
+  await visible(`${group(parent)}[data-depth="1"]`);
+  await visible(`${group(child)}[data-depth="2"]`);
+  check(await drag(group(target), group(child)) === "", "цикл отклонён до броска", null);
+  await visible(`${group(target)}[data-depth="0"]`);
+  check((await drag(group(parent), group(target), 0.1)).includes("drop-before"), "край показывает вставку рядом", null);
+  await visible(`${group(parent)}[data-depth="0"]`);
+  await visible(`${group(child)}[data-depth="1"]`);
+  await cmd("closeWindow", { windowId });
+  panelOpened = false;
 });
 
 // После перезапусков: сценарий открывает своё окно, панель здесь уже не нужна.

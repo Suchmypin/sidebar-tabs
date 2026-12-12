@@ -86,7 +86,19 @@
       return entries.filter((t) => open.get(t.tabId) === t.url).length * 2 > entries.length;
     }
 
-    return { isContainerStore, looksLikeFreshUrl, isTransientTab, isPlaceholderTab, isGroupedTab, isSameBrowserRun, sessionTabKey, planRestore };
+    function matchGroups(window, matches, openTabsById) {
+      const groups = new Map();
+      for (const [index, tabId] of matches) {
+        const key = window.tabs[index].groupKey;
+        const tab = openTabsById.get(tabId);
+        if (key !== undefined && tab && isGroupedTab(tab) && !groups.has(key)) {
+          groups.set(key, { id: tab.groupId, windowId: tab.windowId });
+        }
+      }
+      return groups;
+    }
+
+    return { isContainerStore, looksLikeFreshUrl, isTransientTab, isPlaceholderTab, isGroupedTab, isSameBrowserRun, sessionTabKey, planRestore, matchGroups };
   }
 
   if (typeof module !== "undefined" && module.exports) module.exports = createSessionPlanner;

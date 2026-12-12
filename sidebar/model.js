@@ -4,9 +4,8 @@
  * Чистая логика боковой панели — без DOM и без browser.*, чтобы её можно было
  * покрыть юнит-тестами в node. sidebar.js только исполняет то, что решено здесь.
  *
- * Группы — нативные группы Firefox (tabs.group / tabGroups). Своих групп нет
- * намеренно: так панель и встроенная полоса вкладок всегда показывают одно и
- * то же, а сохранение/восстановление групп уже умеет background.js.
+ * Группа с вкладками нативная. Группа, содержащая только подгруппы,
+ * существует в дереве боковой панели.
  */
 
 const NO_GROUP = -1;
@@ -19,41 +18,132 @@ function isGrouped(tab) {
   return tab.groupId !== undefined && tab.groupId !== NO_GROUP;
 }
 
-// Превращает вкладки окна в то, что рисует панель:
-//   pinned — закреплённые вкладки (компактная сетка иконок сверху, групп у них не бывает);
-//   rows   — плоский список строк: заголовок группы, затем её вкладки.
-// Вкладки одной группы в Firefox всегда идут подряд, поэтому заголовок
-// вставляется при смене groupId. Свёрнутая группа прячет свои вкладки, кроме
-// активной — так же ведёт себя встроенная полоса вкладок.
-function buildLayout(tabs, groupsById) {
-  const sorted = tabs.filter((t) => !t.hidden).sort((a, b) => a.index - b.index);
-  const pinned = [];
+const LayoutGroupTree = typeof module !== "undefined" && module.exports ? require("../shared/group-tree.js") : SidebarGroupTree;
+
+// Целая часть позиции — число вкладок перед подгруппой. Дробная
+// задаёт порядок подгрупп, попавших в один промежуток.
+function mixedGroupOrder(tabIds, groupIds, positions) {
+  const children = groupIds.map((id) => {
+    const position = positions.get(id) ?? tabIds.length;
+    return { kind: "group", id, slot: Math.min(Math.floor(position), tabIds.length), fraction: position % 1 };
+  }).sort((a, b) => a.slot - b.slot || a.fraction - b.fraction);
   const rows = [];
-  let currentHeader = null;
+  let child = 0;
+  for (let slot = 0; slot <= tabIds.length; slot++) {
+    while (children[child]?.slot === slot) rows.push(children[child++]);
+    if (slot < tabIds.length) rows.push({ kind: "tab", id: tabIds[slot] });
+  }
+  return rows;
+}
+
+function positionsForOrder(rows, parentId) {
+  const positions = [];
+  const denominator = rows.filter((row) => row.kind === "group").length + 1;
+  let slot = 0;
+  let rank = 0;
+  for (const row of rows) {
+    if (row.kind === "tab") {
+      slot++;
+      rank = 0;
+    } else {
+      positions.push([row.id, parentId, slot + ++rank / denominator]);
+    }
+  }
+  return positions;
+}
+
+function directGroupOrder(parentId, tabsById, parents, positions) {
+  const memberIds = [];
+  const groupIds = new Set();
+  for (const tab of [...tabsById.values()].sort((a, b) => a.index - b.index)) {
+    if (tab.hidden) continue;
+    if (tab.groupId === parentId) memberIds.push(tab.id);
+    for (let child = tab.groupId; parents.has(child); child = parents.get(child)) {
+      if (parents.get(child) === parentId) {
+        groupIds.add(child);
+        break;
+      }
+    }
+  }
+  return mixedGroupOrder(memberIds, [...groupIds], positions);
+}
+
+function insertAtDrop(rows, target, added) {
+  if (target.zone === "onto") {
+    rows.push(...added);
+    return;
+  }
+  const id = target.kind === "group" ? target.groupId : target.tabId;
+  const index = rows.findIndex((row) => row.kind === target.kind && row.id === id);
+  if (index >= 0) rows.splice(index + Number(target.zone === "after"), 0, ...added);
+  else rows.push(...added);
+}
+
+function buildLayout(tabs, groupsById, parents = new Map(), positions = new Map()) {
+  parents = LayoutGroupTree.groupParents(parents);
+  const sorted = tabs.filter((tab) => !tab.hidden).sort((a, b) => a.index - b.index);
+  const pinned = [];
+  const roots = [];
+  const nodes = new Map();
 
   for (const tab of sorted) {
     if (tab.pinned) {
       pinned.push(tab);
+    } else if (!isGrouped(tab)) {
+      roots.push({ kind: "tab", tab, groupId: NO_GROUP });
+    } else {
+      let node = nodes.get(tab.groupId);
+      if (!node) {
+        for (let id = parents.get(tab.groupId); id !== undefined; id = parents.get(id)) {
+          const folder = groupsById.get(id);
+          if (!folder?.folder || nodes.has(id)) continue;
+          const ancestor = { kind: "group", group: folder, tabs: [], children: [], active: false };
+          nodes.set(id, ancestor);
+          roots.push(ancestor);
+        }
+        const group = groupsById.get(tab.groupId) || { id: tab.groupId, title: "", color: "grey", collapsed: false };
+        node = { kind: "group", group, tabs: [], children: [], active: false };
+        nodes.set(group.id, node);
+        roots.push(node);
+      }
+      node.tabs.push(tab);
+    }
+  }
+
+  const links = LayoutGroupTree.groupParents(parents, nodes);
+  for (const node of nodes.values()) {
+    const parent = links.get(node.group.id);
+    if (parent !== undefined) nodes.get(parent).children.push(node);
+    if (node.tabs.some((tab) => tab.active)) {
+      for (let active = node; active && !active.active; active = nodes.get(links.get(active.group.id))) {
+        active.active = true;
+      }
+    }
+  }
+
+  const rows = [];
+  const stack = roots.filter((node) => node.kind === "tab" || !links.has(node.group.id))
+    .reverse().map((node) => ({ node, depth: 0, hidden: false }));
+  while (stack.length) {
+    const { node, depth, hidden } = stack.pop();
+    if (node.kind === "tab") {
+      rows.push(node);
       continue;
     }
-
-    if (!isGrouped(tab)) {
-      currentHeader = null;
-      rows.push({ kind: "tab", tab, groupId: NO_GROUP });
-      continue;
-    }
-
-    if (!currentHeader || currentHeader.group.id !== tab.groupId) {
-      // Метаданные группы могут ещё не прийти (гонка событий tabs/tabGroups) —
-      // рисуем группу с нейтральными значениями, следующий resync их обновит.
-      const group = groupsById.get(tab.groupId) || { id: tab.groupId, title: "", color: "grey", collapsed: false };
-      currentHeader = { kind: "group", group, count: 0 };
-      rows.push(currentHeader);
-    }
-    currentHeader.count++;
-
-    if (!currentHeader.group.collapsed || tab.active) {
-      rows.push({ kind: "tab", tab, groupId: tab.groupId });
+    if (hidden && !node.active) continue;
+    const { group, tabs: members, children } = node;
+    rows.push({ kind: "group", group, count: members.length, depth });
+    // В свёрнутом дереве оставляем видимой цепочку активной вкладки.
+    const hideChildren = hidden || group.collapsed;
+    const order = mixedGroupOrder(members.map((tab) => tab.id), children.map((child) => child.group.id), positions);
+    const memberById = new Map(members.map((tab) => [tab.id, tab]));
+    for (const row of order.reverse()) {
+      if (row.kind === "group") {
+        stack.push({ node: nodes.get(row.id), depth: depth + 1, hidden: hideChildren });
+      } else {
+        const tab = memberById.get(row.id);
+        if (!hideChildren || tab.active) stack.push({ node: { kind: "tab", tab, groupId: group.id, depth } });
+      }
     }
   }
 
@@ -100,14 +190,14 @@ function iconFor(tab, cache) {
 // Решает, что означает бросок перетаскиваемых вкладок. Порядок в панели и
 // принадлежность группе задаются одним жестом:
 //   before/after вкладки  — встать рядом и принять её группу (или выйти из группы);
-//   onto вкладки          — объединиться с ней в группу (новую или её существующую);
+//   onto вкладки          — создать группу или подгруппу с этой вкладкой;
 //   onto заголовка группы — вступить в эту группу;
 //   end (пустое место)    — выйти из групп и уйти в конец окна.
 // Возвращает намерение { group, anchor } или null, если бросок бессмысленный.
 // Индекс для tabs.move здесь не считается: групповые операции сами двигают
 // вкладки, поэтому индекс вычисляется уже после них по свежему состоянию
 // (см. computeMoveIndex).
-function planDrop(draggedIds, target, tabsById) {
+function planDrop(draggedIds, target, tabsById, parents = new Map(), createSubgroups = true) {
   const dragged = draggedIds.filter((id) => !(target.tabId !== undefined && id === target.tabId && target.zone === "onto"));
   if (dragged.length === 0) return null;
 
@@ -122,12 +212,16 @@ function planDrop(draggedIds, target, tabsById) {
 
   if (target.kind === "group") {
     if (anyPinned) return null;
-    // Верхний край заголовка — место МЕЖДУ группами: без него нельзя было бы
-    // поставить вкладку вне групп между двумя соседними группами.
-    if (target.zone === "before") {
-      const first = groupMembers(tabsById, target.groupId)[0];
-      if (!first || dragged.includes(first.id)) return null;
-      return { ids: dragged, group: { type: "ungroup" }, anchor: { tabId: first.id, side: "before" } };
+    if (target.zone === "before" || target.zone === "after") {
+      const members = groupMembers(tabsById, target.groupId);
+      if (!members.length) members.push(...groupBranchMembers(tabsById, target.groupId, parents));
+      const edge = target.zone === "before" ? members[0] : members.at(-1);
+      if (!edge || dragged.includes(edge.id)) return null;
+      const parentId = parents.get(target.groupId);
+      // Firefox держит вкладки родителя подряд. Панель показывает их перед
+      // заголовками его подгрупп.
+      if (parentId !== undefined) return { ids: dragged, group: { type: "join", groupId: parentId }, anchor: null };
+      return { ids: dragged, group: { type: "ungroup" }, anchor: { tabId: edge.id, side: target.zone } };
     }
     return { ids: dragged, group: { type: "join", groupId: target.groupId }, anchor: null };
   }
@@ -145,9 +239,10 @@ function planDrop(draggedIds, target, tabsById) {
   if (anyPinned) return null;
 
   if (target.zone === "onto") {
-    const group = isGrouped(targetTab)
-      ? { type: "join", groupId: targetTab.groupId }
-      : { type: "new", withTabId: targetTab.id };
+    if (isGrouped(targetTab) && createSubgroups) {
+      return { ids: dragged, group: { type: "subgroup", withTabId: targetTab.id }, anchor: null };
+    }
+    const group = isGrouped(targetTab) ? { type: "join", groupId: targetTab.groupId } : { type: "new", withTabId: targetTab.id };
     return { ids: dragged, group, anchor: { tabId: targetTab.id, side: "after" } };
   }
 
@@ -163,17 +258,28 @@ function groupMembers(tabsById, groupId) {
   return members.sort((a, b) => a.index - b.index);
 }
 
-// Перенос группы целиком. Группа не может встать внутрь другой группы,
-// поэтому любая цель внутри чужой группы "притягивается" к её краю:
-// верхняя половина — перед этой группой, нижняя — после неё.
-// Возвращает { groupId, memberIds, anchor } или null.
-function planGroupDrop(groupId, target, tabsById) {
-  const memberIds = groupMembers(tabsById, groupId).map((t) => t.id);
+function groupBranchMembers(tabsById, groupId, parents) {
+  const members = [];
+  for (const tab of tabsById.values()) {
+    for (let id = tab.groupId; id !== undefined; id = parents.get(id)) {
+      if (id !== groupId) continue;
+      members.push(tab);
+      break;
+    }
+  }
+  return members.sort((a, b) => a.index - b.index);
+}
+
+// Середина цели вкладывает дерево, край меняет порядок среди соседей.
+function planGroupDrop(groupId, target, tabsById, parents = new Map(), positions = new Map()) {
+  const own = groupMembers(tabsById, groupId);
+  const members = own.length ? own : groupBranchMembers(tabsById, groupId, parents);
+  const memberIds = members.map((t) => t.id);
 
   if (target.kind === "end") return { groupId, memberIds, anchor: { end: true } };
 
   let otherGroupId;
-  let side = target.zone === "after" ? "after" : "before";
+  const side = target.zone === "after" ? "after" : "before";
 
   if (target.kind === "group") {
     otherGroupId = target.groupId;
@@ -187,11 +293,70 @@ function planGroupDrop(groupId, target, tabsById) {
     otherGroupId = t.groupId;
   }
 
-  if (otherGroupId === groupId) return null;
+  if (!LayoutGroupTree.canSetParent(parents, groupId, otherGroupId)) return null;
+  if (target.zone === "onto") {
+    return { groupId, memberIds, parentId: otherGroupId, anchor: null };
+  }
+  if (target.kind === "tab") {
+    const members = groupMembers(tabsById, otherGroupId).filter((tab) => !tab.hidden);
+    const index = members.findIndex((tab) => tab.id === target.tabId);
+    if (index < 0) return null;
+    return { groupId, memberIds, parentId: otherGroupId, position: index + (side === "after" ? 1 : 0), anchor: null };
+  }
   const other = groupMembers(tabsById, otherGroupId);
+  if (!other.length) other.push(...groupBranchMembers(tabsById, otherGroupId, parents));
   if (other.length === 0) return null;
   const edge = side === "before" ? other[0] : other[other.length - 1];
-  return { groupId, memberIds, anchor: { tabId: edge.id, side } };
+  const parentId = parents.get(otherGroupId);
+  const plan = { groupId, memberIds, anchor: { tabId: edge.id, side } };
+  if (parentId !== undefined) {
+    plan.parentId = parentId;
+    plan.position = positions.get(otherGroupId);
+  }
+  return plan;
+}
+
+function planNestedGroupOrder(groupId, parentId, target, tabsById, parents, positions) {
+  const rows = directGroupOrder(parentId, tabsById, parents, positions)
+    .filter((row) => row.kind !== "group" || row.id !== groupId);
+  insertAtDrop(rows, target, [{ kind: "group", id: groupId }]);
+  return positionsForOrder(rows, parentId);
+}
+
+function planMixedTabOrder(plan, target, tabsById, parents, positions) {
+  const createsSubgroup = plan.group?.type === "subgroup";
+  const moved = new Set(plan.ids);
+  if (createsSubgroup) moved.add(target.tabId);
+  const destination = createsSubgroup ? tabsById.get(target.tabId).groupId : plan.group?.groupId;
+  const affected = new Set([...moved].map((id) => tabsById.get(id)?.groupId));
+  affected.add(destination);
+  affected.delete(undefined);
+  affected.delete(NO_GROUP);
+
+  const changes = [];
+  let anchor = plan.anchor;
+  for (const parentId of affected) {
+    const rows = directGroupOrder(parentId, tabsById, parents, positions);
+    if (!rows.some((row) => row.kind === "group") && !(createsSubgroup && parentId === destination)) continue;
+    if (parentId === destination) {
+      if (createsSubgroup) {
+        insertAtDrop(rows, { ...target, zone: "before" }, [{ kind: "group", id: null }]);
+      } else {
+        const added = plan.ids.map((id) => ({ kind: "tab", id }));
+        const keep = rows.filter((row) => row.kind === "group" || !moved.has(row.id));
+        insertAtDrop(keep, target, added);
+        const insertion = keep.indexOf(added[0]);
+        const next = keep.slice(insertion + added.length).find((row) => row.kind === "tab");
+        const previous = keep.slice(0, insertion).findLast((row) => row.kind === "tab");
+        anchor = next ? { tabId: next.id, side: "before" } : previous ? { tabId: previous.id, side: "after" } : null;
+        changes.push(...positionsForOrder(keep, parentId));
+        continue;
+      }
+    }
+    const keep = rows.filter((row) => row.kind === "group" || !moved.has(row.id));
+    changes.push(...positionsForOrder(keep, parentId));
+  }
+  return { anchor, changes };
 }
 
 // Итоговый index для tabs.move(ids, {index}) по свежему списку вкладок окна.
@@ -223,13 +388,18 @@ function rangeBetween(orderedIds, fromId, toId) {
 }
 
 // Зона броска по вертикальной позиции курсора внутри строки. Для вкладки:
-// верхняя/нижняя четверть — вставка до/после, середина — "на неё" (группировка).
+// Верхняя и нижняя трети — вставка, средняя — группировка.
 // Для закреплённых иконок зона определяется по горизонтали и "onto" не бывает.
-function dropZone(offset, size, allowOnto) {
-  if (!allowOnto) return offset < size / 2 ? "before" : "after";
-  if (offset < size * 0.25) return "before";
-  if (offset > size * 0.75) return "after";
-  return "onto";
+function dropZone(offset, size, allowOnto, previous) {
+  const slop = Math.min(2, size / 12);
+  const before = size / (allowOnto ? 3 : 2);
+  const after = size - before;
+  if (previous === "before" && offset < before + slop) return "before";
+  if (previous === "after" && offset >= after - slop) return "after";
+  if (previous === "onto" && offset >= before - slop && offset < after + slop) return "onto";
+  if (offset < before) return "before";
+  if (allowOnto && offset < after) return "onto";
+  return "after";
 }
 
 // ---------------------------------------------------------------- дубликаты
@@ -425,6 +595,7 @@ if (typeof module !== "undefined" && module.exports) {
     GROUP_COLORS,
     isGrouped,
     buildLayout,
+    groupBranchMembers,
     iconFor,
     planDrop,
     planGroupDrop,

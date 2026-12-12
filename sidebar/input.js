@@ -168,6 +168,7 @@ const GROUP_MIME = "application/x-sidebar-tabs-group";
 const URL_TYPES = ["text/x-moz-url", "text/uri-list"];
 const AUTOSCROLL_EDGE = 36;
 const EXPAND_DELAY_MS = 600;
+const DRAG_LEAVE_DELAY_MS = 80;
 const MAX_DROPPED_URLS = 20;
 
 const $dragImage = document.getElementById("drag-image");
@@ -175,6 +176,8 @@ const $dragImage = document.getElementById("drag-image");
 let dragTabIds = null;
 let dragGroupId = null;
 let dropMarked = null;
+let lastDropTarget = null;
+let dragLeaveTimer = null;
 
 function dragKind(dt) {
   const types = dt.types;
@@ -189,38 +192,61 @@ function markDrop(el, cls) {
     dropMarked.el.classList.remove(dropMarked.cls);
     dropMarked = null;
   }
-  if (el && !dropMarked) {
+  if (el && !el.classList.contains(cls)) {
     el.classList.add(cls);
     dropMarked = { el, cls };
   }
 }
 
-function dropTargetAt(e, kind) {
-  const node = elementOf(e.target);
+// По высоте находим строку под курсором, когда он в боковом отступе
+// или между строками. Уходящие строки FLIP остаются в хвосте DOM.
+function rowAtDragHeight(clientY) {
+  const y = clientY - $rows.getBoundingClientRect().top;
+  const rows = $rows.children;
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    const row = rows[mid];
+    if (row.dataset.key && row.offsetTop <= y) low = mid + 1;
+    else high = mid;
+  }
+  const before = rows[low - 1];
+  const after = rows[low]?.dataset.key ? rows[low] : null;
+  if (!before) return after;
+  const fromBefore = y - before.offsetTop - before.offsetHeight;
+  if (!after || fromBefore <= 0) return before;
+  const previousKey = lastDropTarget?.kind === "tab" ? "t" + lastDropTarget.tabId : "g" + lastDropTarget?.groupId;
+  if (before.dataset.key === previousKey && lastDropTarget.zone === "after") return before;
+  if (after.dataset.key === previousKey && lastDropTarget.zone === "before") return after;
+  return fromBefore <= after.offsetTop - y ? before : after;
+}
+
+function dropTargetAt({ clientX, clientY, target }, kind) {
+  const node = elementOf(target);
   if (!node) return null;
-
-  const tabEl = node.closest("[data-id]");
-  if (tabEl) {
-    const r = tabEl.getBoundingClientRect();
-    if (tabEl.classList.contains("pin")) {
-      if (kind !== "tabs") return null;
-      return { kind: "tab", tabId: Number(tabEl.dataset.id), zone: dropZone(e.clientX - r.left, r.width, false) };
-    }
-    const zone = dropZone(e.clientY - r.top, r.height, hasGroups && kind !== "group");
-    return { kind: "tab", tabId: Number(tabEl.dataset.id), zone };
+  const pin = node.closest(".pin[data-id]");
+  if (pin) {
+    if (kind !== "tabs") return null;
+    const r = pin.getBoundingClientRect();
+    const tabId = Number(pin.dataset.id);
+    const previous = lastDropTarget?.tabId === tabId ? lastDropTarget.zone : undefined;
+    return { kind: "tab", tabId, zone: dropZone(clientX - r.left, r.width, false, previous) };
   }
 
-  const groupEl = node.closest("[data-gid]");
-  if (groupEl && hasGroups) {
-    const r = groupEl.getBoundingClientRect();
-    const y = e.clientY - r.top;
-    const zone =
-      kind === "group" ? (y < r.height / 2 ? "before" : "after") : y < r.height * 0.25 ? "before" : "onto";
-    return { kind: "group", groupId: Number(groupEl.dataset.gid), zone };
+  if (!$scroll.contains(node)) return null;
+  const row = node.closest("#rows > [data-key]") || ($rows.contains(node) ? rowAtDragHeight(clientY) : null);
+  if (!row) return { kind: "end" };
+  const r = row.getBoundingClientRect();
+  if (row.dataset.gid !== undefined) {
+    const groupId = Number(row.dataset.gid);
+    const previous = lastDropTarget?.groupId === groupId ? lastDropTarget.zone : undefined;
+    return { kind: "group", groupId, zone: dropZone(clientY - r.top, r.height, true, previous) };
   }
-
-  if ($scroll.contains(node)) return { kind: "end" };
-  return null;
+  const tabId = Number(row.dataset.id);
+  const previous = lastDropTarget?.tabId === tabId ? lastDropTarget.zone : undefined;
+  const allowOnto = hasGroups && (kind !== "group" || row.classList.contains("in-group"));
+  return { kind: "tab", tabId, zone: dropZone(clientY - r.top, r.height, allowOnto, previous) };
 }
 
 // Где рисовать индикатор для якоря "до/после вкладки": у первой вкладки
@@ -241,15 +267,37 @@ function anchorIndicator(anchor) {
 }
 
 function indicatorFor(target, kind) {
+  const targetTab = state.tabs.get(target.tabId);
+  const gid = target.kind === "group" ? target.groupId : targetTab?.groupId;
   if (kind === "group") {
-    const plan = planGroupDrop(dragGroupId === null ? NaN : dragGroupId, target, state.tabs);
-    return plan ? anchorIndicator(plan.anchor) : [null];
+    const plan = planGroupDrop(dragGroupId, target, state.tabs, state.groupParents, state.groupPositions);
+    if (!plan) return [null];
+    if (target.zone === "onto") return [els.get(target.kind === "tab" ? "t" + target.tabId : "g" + gid), "drop-onto"];
+    if (plan.position !== undefined && target.kind === "tab") return [els.get("t" + target.tabId), "drop-" + target.zone];
+    if (state.groups.has(gid)) return groupEdgeIndicator(gid, target.zone);
+    return anchorIndicator(plan.anchor);
   }
+  const plan = dragTabIds && kind === "tabs" ? planDrop(dragTabIds, target, state.tabs, state.groupParents) : null;
+  if (dragTabIds && kind === "tabs" && !plan) return [null];
   if (target.kind === "end") return [$scroll, "drop-end"];
   if (target.kind === "group") {
-    return [els.get("g" + target.groupId), target.zone === "before" ? "drop-before" : "drop-onto"];
+    if (target.zone === "onto") return [els.get("g" + gid), "drop-onto"];
+    return groupEdgeIndicator(gid, target.zone);
   }
-  return [els.get((state.tabs.get(target.tabId) || {}).pinned ? "p" + target.tabId : "t" + target.tabId), "drop-" + target.zone];
+  const row = els.get((targetTab?.pinned ? "p" : "t") + target.tabId);
+  return [row, plan?.group?.type === "subgroup" ? "drop-nest" : "drop-" + target.zone];
+}
+
+function groupEdgeIndicator(gid, zone) {
+  let row = els.get("g" + gid);
+  if (!row || zone === "before") return [row, "drop-before"];
+  const depth = Number(row.dataset.depth);
+  for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
+    if (next.dataset.key?.startsWith("g") ? Number(next.dataset.depth) <= depth :
+        !next._row || next._row.groupId === NO_GROUP || next._row.depth < depth) break;
+    row = next;
+  }
+  return [row, "drop-after"];
 }
 
 // Автопрокрутка у краёв списка. dragover приходит слишком редко для плавной
@@ -258,12 +306,16 @@ function indicatorFor(target, kind) {
 let scrollSpeed = 0;
 let scrollRaf = 0;
 let lastDragOver = 0;
+let scrollDragPoint = null;
 
-function updateAutoscroll(e) {
+function updateAutoscroll(e, kind) {
+  scrollSpeed = 0;
+  scrollDragPoint = null;
+  if (!$scroll.contains(elementOf(e.target))) return;
+  scrollDragPoint = { clientX: e.clientX, clientY: e.clientY, kind };
   const r = $scroll.getBoundingClientRect();
   const fromTop = e.clientY - r.top;
   const fromBottom = r.bottom - e.clientY;
-  scrollSpeed = 0;
   if (fromTop < AUTOSCROLL_EDGE) scrollSpeed = -Math.ceil((AUTOSCROLL_EDGE - Math.max(fromTop, 0)) / 3);
   else if (fromBottom < AUTOSCROLL_EDGE) scrollSpeed = Math.ceil((AUTOSCROLL_EDGE - Math.max(fromBottom, 0)) / 3);
   lastDragOver = performance.now();
@@ -272,8 +324,13 @@ function updateAutoscroll(e) {
 
 function autoscrollTick() {
   scrollRaf = 0;
-  if (!scrollSpeed || performance.now() - lastDragOver > 400) return;
+  if (!scrollSpeed || !scrollDragPoint || performance.now() - lastDragOver > 400) return;
+  const before = $scroll.scrollTop;
   $scroll.scrollTop += scrollSpeed;
+  if ($scroll.scrollTop === before) return;
+  const { clientX, clientY, kind } = scrollDragPoint;
+  const target = document.elementFromPoint(clientX, clientY);
+  updateDropFeedback({ clientX, clientY, target }, kind);
   scrollRaf = requestAnimationFrame(autoscrollTick);
 }
 
@@ -292,17 +349,31 @@ function updateHoverExpand(target, kind) {
   if (wanted !== null) {
     expandTimer = setTimeout(() => {
       expandGid = null;
-      run(browser.tabGroups.update(wanted, { collapsed: false }));
+      run(updateTabGroup(wanted, { collapsed: false }));
     }, EXPAND_DELAY_MS);
   }
 }
 
 function clearDragFeedback() {
+  clearTimeout(dragLeaveTimer);
+  clearDropTarget();
+  for (const el of document.querySelectorAll(".dragging")) el.classList.remove("dragging");
+}
+
+function clearDropTarget() {
+  lastDropTarget = null;
   markDrop(null);
   scrollSpeed = 0;
-  clearTimeout(expandTimer);
-  expandGid = null;
-  for (const el of document.querySelectorAll(".dragging")) el.classList.remove("dragging");
+  scrollDragPoint = null;
+  updateHoverExpand(null, null);
+}
+
+function updateDropFeedback(point, kind) {
+  const target = dropTargetAt(point, kind);
+  const [el, cls] = target ? indicatorFor(target, kind) : [null];
+  lastDropTarget = el ? target : null;
+  markDrop(el, cls);
+  updateHoverExpand(target, kind);
 }
 
 // «в 1 вкладке», «в 3 вкладках».
@@ -325,11 +396,12 @@ document.addEventListener("dragstart", (e) => {
     dragGroupId = gid;
     e.dataTransfer.setData(GROUP_MIME, String(gid));
     e.dataTransfer.effectAllowed = "move";
-    for (const t of tabsOfGroup(gid)) {
-      const row = els.get("t" + t.id);
-      if (row) row.classList.add("dragging");
+    const header = els.get("g" + gid);
+    const [last] = groupEdgeIndicator(gid, "after");
+    for (let row = header; row; row = row.nextElementSibling) {
+      row.classList.add("dragging");
+      if (row === last) break;
     }
-    els.get("g" + gid).classList.add("dragging");
     return;
   }
 
@@ -352,21 +424,20 @@ document.addEventListener("dragstart", (e) => {
 document.addEventListener("dragover", (e) => {
   const kind = dragKind(e.dataTransfer);
   if (!kind) return;
+  clearTimeout(dragLeaveTimer);
   e.preventDefault();
   if (kind !== "url") e.dataTransfer.dropEffect = "move";
-  updateAutoscroll(e);
-  const target = dropTargetAt(e, kind);
-  const [el, cls] = target ? indicatorFor(target, kind) : [null];
-  markDrop(el, cls);
-  updateHoverExpand(target, kind);
+  updateAutoscroll(e, kind);
+  updateDropFeedback(e, kind);
 });
 
 document.addEventListener("dragleave", (e) => {
-  if (!e.relatedTarget) {
-    markDrop(null);
-    scrollSpeed = 0;
-    updateHoverExpand(null, null);
-  }
+  if (e.relatedTarget || !dragKind(e.dataTransfer)) return;
+  const underPointer = document.elementFromPoint(e.clientX, e.clientY);
+  if (underPointer && underPointer !== e.target && $scroll.contains(underPointer)) return;
+  // Firefox может прислать leave без relatedTarget и при переходе внутри панели.
+  clearTimeout(dragLeaveTimer);
+  dragLeaveTimer = setTimeout(clearDropTarget, DRAG_LEAVE_DELAY_MS);
 });
 
 document.addEventListener("dragend", (e) => {
@@ -403,9 +474,12 @@ document.addEventListener("drop", (e) => {
   }
 });
 
-async function executeDrop(ids, target) {
-  const plan = planDrop(ids, target, state.tabs);
+async function executeDrop(ids, target, createSubgroups = true) {
+  const plan = planDrop(ids, target, state.tabs, state.groupParents, createSubgroups);
   if (!plan) return;
+  const order = planMixedTabOrder(plan, target, state.tabs, state.groupParents, state.groupPositions);
+  let newSubgroupId;
+  let joinedGroupId;
 
   try {
     // Вкладки, перетащенные из панели другого окна, сначала переносим сюда.
@@ -414,9 +488,15 @@ async function executeDrop(ids, target) {
 
     if (hasGroups && plan.group) {
       if (plan.group.type === "join") {
-        await browser.tabs.group({ tabIds: plan.ids, groupId: plan.group.groupId });
+        joinedGroupId = await joinTabGroup(plan.group.groupId, plan.ids);
       } else if (plan.group.type === "new") {
         state.renameGroupId = await browser.tabs.group({ tabIds: [plan.group.withTabId, ...plan.ids] });
+      } else if (plan.group.type === "subgroup") {
+        newSubgroupId = await browser.runtime.sendMessage({
+          type: "subgroupFromTabs",
+          tabIds: [plan.group.withTabId, ...plan.ids],
+        });
+        state.renameGroupId = newSubgroupId;
       } else if (plan.group.type === "ungroup") {
         const grouped = plan.ids.filter((id) => state.tabs.has(id) && isGrouped(state.tabs.get(id)));
         if (grouped.length) await browser.tabs.ungroup(grouped);
@@ -425,10 +505,16 @@ async function executeDrop(ids, target) {
 
     // Групповые операции сами переставляют вкладки, поэтому индекс считается
     // по свежему состоянию окна, а не по тому, что было на момент броска.
-    if (plan.anchor) {
+    if (order.anchor) {
       const fresh = await browser.tabs.query({ windowId: state.windowId });
-      const index = computeMoveIndex(fresh, plan.ids, plan.anchor);
+      const index = computeMoveIndex(fresh, plan.ids, order.anchor);
       if (index !== null) await browser.tabs.move(plan.ids, { index });
+    }
+    if (order.changes.length) {
+      const positions = order.changes.map(([groupId, parentId, position]) => [
+        groupId ?? newSubgroupId, parentId === plan.group?.groupId ? joinedGroupId ?? parentId : parentId, position,
+      ]);
+      await browser.runtime.sendMessage({ type: "setSubgroupPositions", positions });
     }
   } catch (err) {
     report(err);
@@ -441,30 +527,50 @@ async function executeDrop(ids, target) {
 // одной через tabs.move разрывал бы группу — первая же унесённая вкладка
 // перестаёт соседствовать с остальными и выпадает из неё.
 async function executeGroupDrop(gid, target) {
-  if (typeof browser.tabGroups.move !== "function") return;
-  const plan = planGroupDrop(gid, target, state.tabs);
+  const plan = planGroupDrop(gid, target, state.tabs, state.groupParents, state.groupPositions);
   if (!plan) return;
   const foreign = !state.groups.has(gid);
+  const positions = plan.parentId === undefined ? [] :
+    planNestedGroupOrder(gid, plan.parentId, target, state.tabs, state.groupParents, state.groupPositions);
+  const moveParent = { type: "setGroupParent", groupId: gid, parentId: plan.parentId, positions };
 
   try {
-    const fresh = await browser.tabs.query({ windowId: state.windowId });
-    const index = computeMoveIndex(fresh, plan.memberIds, plan.anchor);
-    if (index === null) return;
-    await browser.tabGroups.move(gid, foreign ? { windowId: state.windowId, index } : { index });
-
-    // index здесь — итоговая позиция первой вкладки группы. Если браузер
-    // трактует его иначе (до изъятия группы), поправляем одним повтором.
-    if (index !== -1) {
-      const after = await browser.tabs.query({ windowId: state.windowId });
-      const first = after.filter((t) => t.groupId === gid).sort((a, b) => a.index - b.index)[0];
-      if (first && first.index !== index) {
-        await browser.tabGroups.move(gid, { index: index + (index - first.index) });
-      }
+    if (plan.parentId !== undefined && !foreign) {
+      await browser.runtime.sendMessage(moveParent);
+      return;
     }
+    if (typeof browser.tabGroups.move !== "function") return;
+    const anchor = plan.anchor || { end: true };
+    if (state.groups.get(gid)?.folder) {
+      const byGroup = new Map();
+      for (const id of plan.memberIds) {
+        const groupId = state.tabs.get(id).groupId;
+        if (!byGroup.has(groupId)) byGroup.set(groupId, []);
+        byGroup.get(groupId).push(id);
+      }
+      const groups = [...byGroup];
+      if (anchor.side === "after") groups.reverse();
+      for (const [id, members] of groups) await moveNativeGroup(id, members, anchor);
+    } else {
+      await moveNativeGroup(gid, plan.memberIds, anchor, foreign);
+    }
+    await browser.runtime.sendMessage(moveParent);
   } catch (err) {
     report(err);
   }
   scheduleResync();
+}
+
+async function moveNativeGroup(gid, members, anchor, foreign = false) {
+  const fresh = await browser.tabs.query({ windowId: state.windowId });
+  const index = computeMoveIndex(fresh, members, anchor);
+  if (index === null) return;
+  await browser.tabGroups.move(gid, foreign ? { windowId: state.windowId, index } : { index });
+  if (index === -1) return;
+  // Firefox может отсчитать индекс до изъятия группы.
+  const after = await browser.tabs.query({ windowId: state.windowId, groupId: gid });
+  const first = after.sort((a, b) => a.index - b.index)[0];
+  if (first && first.index !== index) await browser.tabGroups.move(gid, { index: index + (index - first.index) });
 }
 
 async function detachToWindow(ids) {
@@ -500,7 +606,8 @@ async function dropUrls(urls, target) {
   );
   await executeDrop(
     created.map((t) => t.id),
-    target
+    target,
+    false
   );
 }
 
@@ -714,21 +821,27 @@ function tabMenu(id) {
 function groupMenu(gid) {
   const g = state.groups.get(gid);
   if (!g) return [];
-  const ids = () => tabsOfGroup(gid).map((t) => t.id);
+  const members = () => g.folder ? groupBranchMembers(state.tabs, gid, state.groupParents) : tabsOfGroup(gid);
+  const ids = () => members().map((t) => t.id);
   return [
     { label: "Переименовать", action: () => startRename(gid) },
-    { swatches: true, current: groupColor(g), pick: (color) => run(browser.tabGroups.update(gid, { color })) },
-    { label: g.collapsed ? "Развернуть" : "Свернуть", action: () => browser.tabGroups.update(gid, { collapsed: !g.collapsed }) },
+    { swatches: true, current: groupColor(g), pick: (color) => run(updateTabGroup(gid, { color })) },
+    { label: g.collapsed ? "Развернуть" : "Свернуть", action: () => updateTabGroup(gid, { collapsed: !g.collapsed }) },
     { label: "Новая вкладка в группе", action: () => newTabInGroup(gid) },
+    { label: "Создать подгруппу", action: () => newSubgroup(gid) },
+    ...(state.groups.has(state.groupParents.get(gid))
+      ? [{ label: "Переместить на уровень выше", action: () => browser.runtime.sendMessage({ type: "promoteSubgroup", groupId: gid }) }]
+      : []),
     ...(canUseContainers()
       ? [{ label: "Новая вкладка в группе в контейнере", submenu: () => containerItems((store) => newTabInGroup(gid, { cookieStoreId: store })) }]
       : []),
     {
-      label: `Выгрузить из памяти (${discardableIds(tabsOfGroup(gid)).length})`,
-      action: () => browser.tabs.discard(discardableIds(tabsOfGroup(gid))),
+      label: `Выгрузить из памяти (${discardableIds(members()).length})`,
+      action: () => browser.tabs.discard(discardableIds(members())),
     },
     "-",
-    { label: "Разгруппировать", action: () => browser.tabs.ungroup(ids()) },
+    { label: "Разгруппировать", action: () => g.folder
+      ? browser.runtime.sendMessage({ type: "removeFolder", groupId: gid }) : browser.tabs.ungroup(ids()) },
     { label: "Закрыть группу", danger: true, action: () => browser.tabs.remove(ids()) },
   ];
 }

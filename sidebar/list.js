@@ -185,7 +185,7 @@ function finishFlip(flip) {
 
 function render() {
   const all = [...state.tabs.values()];
-  const { pinned, rows } = buildLayout(all, state.groups);
+  const { pinned, rows } = buildLayout(all, state.groups, state.groupParents, state.groupPositions);
 
   state.dups = new Map();
   state.dupsToClose = [];
@@ -211,6 +211,7 @@ function render() {
   reconcile($pinned, pinEntries, makePin, updatePin, pinFlip);
   $pinned.hidden = pinned.length === 0;
   reconcile($rows, entries, makeRow, updateRow, rowFlip);
+  updateGroupRails(entries);
   finishFlip(pinFlip);
   finishFlip(rowFlip);
 
@@ -236,6 +237,47 @@ function makeRow(key) {
 
 function updateRow(el, row) {
   ROW_UPDATERS[el.dataset.key[0]](el, row);
+}
+
+function railCount(row) {
+  if (!row || row.groupId === NO_GROUP) return 0;
+  return row.depth + Number(row.kind === "tab");
+}
+
+function updateGroupRails(entries) {
+  const ancestors = [];
+  for (let index = 0; index < entries.length; index++) {
+    const [key, row] = entries[index];
+    const count = railCount(row);
+    ancestors.length = count;
+    const previous = entries[index - 1]?.[1];
+    const nextCount = railCount(entries[index + 1]?.[1]);
+    const start = previous?.kind === "group" ? previous.depth : -1;
+    const el = els.get(key);
+    const signature = count ? `${ancestors.join(",")}/${start}/${Math.min(count, nextCount)}` : "";
+    if (setIfChanged(el, "rails", signature)) {
+      el._rails?.remove();
+      el._rails = null;
+      if (count) {
+        const decoration = document.createElement("span");
+        decoration.className = "group-rails";
+        decoration.setAttribute("aria-hidden", "true");
+        for (const [level, color] of ancestors.entries()) {
+          const rail = document.createElement("span");
+          rail.className = "group-rail";
+          rail.classList.toggle("root", level === 0);
+          rail.classList.toggle("start", level === start);
+          rail.classList.toggle("end", level >= nextCount);
+          rail.style.setProperty("--rail-level", level);
+          setColorVar(rail, color);
+          decoration.append(rail);
+        }
+        el.append(decoration);
+        el._rails = decoration;
+      }
+    }
+    if (row.kind === "group") ancestors.push(groupColor(row.group));
+  }
 }
 
 function setIcon(img, url) {
@@ -347,6 +389,7 @@ function makeTab(key) {
 }
 
 function updateTab(el, row) {
+  if (setIfChanged(el, "depth", String(row.depth || 0))) el.style.setProperty("--group-depth", el._v.depth);
   el._row = row;
   const tab = row.tab;
   const inGroup = row.groupId !== NO_GROUP;
@@ -383,9 +426,6 @@ function updateTab(el, row) {
   if (setIfChanged(el, "audioShown", shown)) audioEl.classList.toggle("shown", shown);
   if (setIfChanged(el, "audible", !!tab.audible)) audioEl.classList.toggle("playing", !!tab.audible);
   updateVolumeControl(audioEl, tab.id, true);
-
-  const color = inGroup ? groupColor(state.groups.get(row.groupId)) : "";
-  if (setIfChanged(el, "color", color)) setColorVar(el, color);
 }
 
 function volumeIcon(volume) {
@@ -430,6 +470,10 @@ function makeGroup(key) {
 
 function updateGroup(el, row) {
   const g = row.group;
+  if (setIfChanged(el, "depth", String(row.depth || 0))) {
+    el.style.setProperty("--group-depth", el._v.depth);
+    el.dataset.depth = el._v.depth;
+  }
   if (setIfChanged(el, "cls", g.collapsed ? "group collapsed" : "group")) el.className = el._v.cls;
   if (setIfChanged(el, "title", g.title || "")) el._title.textContent = el._v.title;
   if (setIfChanged(el, "count", String(row.count))) el._count.textContent = el._v.count;
@@ -559,9 +603,22 @@ async function newTabInGroup(gid, props = {}) {
   const members = tabsOfGroup(gid);
   const last = members[members.length - 1];
   const tab = await newTab(last ? { ...props, index: last.index + 1 } : props);
-  await browser.tabs.group({ tabIds: [tab.id], groupId: gid });
+  const joined = await joinTabGroup(gid, [tab.id]);
   // В свёрнутой группе новая активная вкладка была бы не видна.
-  if (state.groups.get(gid)?.collapsed) await browser.tabGroups.update(gid, { collapsed: false });
+  if (joined === gid && state.groups.get(gid)?.collapsed) await updateTabGroup(gid, { collapsed: false });
+}
+
+function joinTabGroup(gid, tabIds) {
+  return browser.runtime.sendMessage({ type: "joinGroup", groupId: gid, tabIds });
+}
+
+function updateTabGroup(gid, props) {
+  return browser.runtime.sendMessage({ type: "updateGroupProperties", groupId: gid, props });
+}
+
+async function newSubgroup(gid) {
+  state.renameGroupId = await browser.runtime.sendMessage({ type: "createSubgroup", groupId: gid });
+  await resync();
 }
 
 // Сворачиваем сразу на экране, не дожидаясь ответа Firefox (его событие
@@ -572,7 +629,7 @@ function toggleCollapsed(gid) {
   const collapsed = !g.collapsed;
   g.collapsed = collapsed;
   scheduleRender();
-  run(browser.tabGroups.update(gid, { collapsed }));
+  run(updateTabGroup(gid, { collapsed }));
 }
 
 function startRename(gid) {
@@ -599,7 +656,7 @@ function startRename(gid) {
     input.remove();
     titleEl.hidden = false;
     el.draggable = true;
-    if (commit) run(browser.tabGroups.update(gid, { title: input.value.trim() }));
+    if (commit) run(updateTabGroup(gid, { title: input.value.trim() }));
   };
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") finish(true);

@@ -86,10 +86,16 @@
       // --- настоящая панель: открывается в отдельном окне (в фоновой
       // вкладке requestAnimationFrame не работает — панель бы не рисовалась).
       case "uiOpen": {
-        const win = await browser.windows.create({ url: browser.runtime.getURL("sidebar/sidebar.html") });
+        const url = browser.runtime.getURL("sidebar/sidebar.html");
+        let windowId = cmd.windowId;
+        if (windowId === undefined) windowId = (await browser.windows.create({ url })).id;
+        else {
+          await browser.windows.update(windowId, { focused: true });
+          await browser.tabs.create({ windowId, url, active: true });
+        }
         for (let i = 0; i < 100 && !panel(); i++) await new Promise((r) => setTimeout(r, 50));
         if (!panel()) throw new Error("панель не открылась");
-        return win.id;
+        return windowId;
       }
       case "uiPlayer":
         return [...panel().document.querySelectorAll("#player-list .pr")].map((el) => ({
@@ -131,9 +137,11 @@
         };
       }
       case "uiClick": {
-        const el = panel().document.querySelector(cmd.selector);
+        const view = panel();
+        const el = view.document.querySelector(cmd.selector);
         if (!el) throw new Error("нет элемента " + cmd.selector);
-        el.click();
+        if (cmd.detail) el.dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true, detail: cmd.detail }));
+        else el.click();
         return true;
       }
       case "uiWheel": {
@@ -164,6 +172,7 @@
           text: el.textContent,
           title: el.title,
           data: { ...el.dataset },
+          ...(cmd.geometry && { rect: el.getBoundingClientRect().toJSON() }),
         }));
       }
       case "uiCall": {
@@ -229,6 +238,51 @@
         item.click();
         return true;
       }
+      case "uiContext": {
+        const view = panel();
+        const el = view.document.querySelector(cmd.selector);
+        const rect = el.getBoundingClientRect();
+        el.dispatchEvent(new view.MouseEvent("contextmenu", {
+          bubbles: true, cancelable: true, clientX: rect.left + 12, clientY: rect.top + 10,
+        }));
+        return true;
+      }
+      case "uiDrag": {
+        const view = panel();
+        const from = view.document.querySelector(cmd.from);
+        const to = view.document.querySelector(cmd.to);
+        const dataTransfer = new view.DataTransfer();
+        const dispatch = (type, { position, gutter }, recipient) => {
+          const rect = to.getBoundingClientRect();
+          const clientX = gutter ? view.document.getElementById("rows").getBoundingClientRect().left + 1 : rect.left + rect.width / 2;
+          const clientY = rect.top + rect.height * position;
+          const el = recipient || (gutter ? view.document.elementFromPoint(clientX, clientY) : to);
+          el.dispatchEvent(new view.DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+        };
+        const steps = cmd.hover || [{ position: cmd.position }];
+        const end = steps.at(-1);
+        const trace = [];
+        dispatch("dragstart", steps[0], from);
+        for (const step of steps) {
+          dispatch("dragover", step);
+          if (step.leave) {
+            dispatch("dragleave", step, to);
+            await new Promise((resolve) => view.setTimeout(resolve, 120));
+          }
+          const indicator = view.document.querySelector(".drop-onto, .drop-nest, .drop-before, .drop-after, .drop-end");
+          trace.push(indicator?.className ?? "");
+        }
+        dispatch("drop", end);
+        dispatch("dragend", end, from);
+        return cmd.hover ? trace : trace[0];
+      }
+      case "uiRenameGroup": {
+        const view = panel();
+        const input = view.document.querySelector(`[data-gid="${cmd.groupId}"] .rename`);
+        input.value = cmd.title;
+        input.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        return true;
+      }
       case "setSettings":
         await browser.storage.local.set({ settings: cmd.settings });
         return true;
@@ -267,6 +321,7 @@
           url: t.url,
           index: t.index,
           windowId: t.windowId,
+          groupId: t.groupId,
           pinned: t.pinned,
           active: t.active,
           discarded: t.discarded,
@@ -276,6 +331,8 @@
       }
       case "listBackups":
         return listBackups();
+      case "groupLinks":
+        return [...(await groupHierarchy.get())];
       case "restoreBackupTwice":
         return Promise.all([restoreBackup(cmd.key), restoreBackup(cmd.key)]);
       case "storage":
