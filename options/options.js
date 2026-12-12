@@ -24,7 +24,8 @@ const GROUP_COLOR_NAMES = {
 };
 const SAVE_DELAY_MS = 300;
 
-let settings = S.normalizeSettings(null);
+let storedSettings = S.normalizeSettings(null);
+let settings = storedSettings;
 // Правила, как они в редакторе (в том числе недописанные — без названия).
 let rules = [];
 let saveTimer = 0;
@@ -42,22 +43,60 @@ function report(err) {
 
 // ---------------------------------------------------------------- сохранение
 
-// Промис записи: кому важно, что настройки уже в storage («Применить
-// к открытым вкладкам»), ждёт его. Ошибка записи уже показана в консоли,
-// промис всё равно выполняется — остальные вызовы его просто не ждут.
-function save() {
-  settings = S.normalizeSettings({ ...settings, groupRules: rules });
-  return browser.storage.local.set({ [S.SETTINGS_KEY]: settings }).then(() => {
+const $savedMessage = document.getElementById("saved-message");
+const $retrySave = document.getElementById("retry-save");
+let pendingPatch = {};
+let activePatch = {};
+let saving = null;
+
+function addPatch(patch) {
+  pendingPatch = S.mergeSettingsPatch(pendingPatch, patch);
+}
+
+function save(patch = {}) {
+  addPatch(patch);
+  clearTimeout(saveTimer);
+  if (saving) return saving.then(() => save());
+  if (!Object.keys(pendingPatch).length) return Promise.resolve();
+
+  const sent = pendingPatch;
+  activePatch = sent;
+  pendingPatch = {};
+  saving = browser.runtime.sendMessage({ type: "patchSettings", patch: sent }).then(() => {
+    $savedMessage.textContent = "Сохранено";
+    $retrySave.hidden = true;
     $saved.classList.add("show");
     clearTimeout(savedTimer);
     savedTimer = setTimeout(() => $saved.classList.remove("show"), 1400);
-  }, report);
+  }).catch((err) => {
+    pendingPatch = S.mergeSettingsPatch(sent, pendingPatch);
+    clearTimeout(savedTimer);
+    $savedMessage.textContent = "Не удалось сохранить настройки";
+    $retrySave.hidden = false;
+    $saved.classList.add("show");
+    throw err;
+  }).finally(() => {
+    activePatch = {};
+    saving = null;
+    syncControls();
+  });
+  return saving;
 }
 
-function saveSoon() {
+function saveSoon(patch) {
+  addPatch(patch);
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, SAVE_DELAY_MS);
+  saveTimer = setTimeout(() => save().catch(report), SAVE_DELAY_MS);
 }
+
+function saveRules() {
+  return save({ groupRules: rules.map((rule) => ({ ...rule })) });
+}
+
+$retrySave.addEventListener("click", () => save().catch(report));
+window.addEventListener("pagehide", () => {
+  if (Object.keys(pendingPatch).length) save().catch(report);
+});
 
 // ---------------------------------------------------------------- переключатели
 
@@ -78,7 +117,7 @@ document.addEventListener("change", (e) => {
   const key = el.dataset.setting;
   settings[key] = el.type === "checkbox" ? el.checked : el.dataset.number !== undefined ? Number(el.value) : el.value;
   renderToggles();
-  save();
+  save({ [key]: settings[key] }).catch(report);
 });
 
 // ---------------------------------------------------------------- оформление
@@ -195,7 +234,7 @@ $presets.addEventListener("click", (e) => {
   const p = S.COLOR_PRESETS.find((x) => x.id === btn.dataset.preset);
   settings.colors = { ...p.colors };
   renderColors();
-  save();
+  save({ colors: p.colors }).catch(report);
 });
 
 document.addEventListener("input", (e) => {
@@ -203,7 +242,7 @@ document.addEventListener("input", (e) => {
   if (!input) return;
   settings.colors = { ...settings.colors, [input.dataset.ownColor]: input.value };
   renderColors();
-  saveSoon();
+  saveSoon({ colors: { [input.dataset.ownColor]: input.value } });
 });
 
 document.addEventListener("click", (e) => {
@@ -211,7 +250,7 @@ document.addEventListener("click", (e) => {
   if (!btn) return;
   settings.colors = { ...settings.colors, [btn.dataset.reset]: "" };
   renderColors();
-  save();
+  save({ colors: { [btn.dataset.reset]: "" } }).catch(report);
 });
 
 // ---------------------------------------------------------------- плагины
@@ -330,7 +369,7 @@ $rules.addEventListener("input", (e) => {
   else if (e.target.classList.contains("rule-group")) rules[i].group = e.target.value;
   validateRule(e.target.closest(".rule"), rules[i]);
   updateProbe();
-  saveSoon();
+  saveSoon({ groupRules: rules.map((rule) => ({ ...rule })) });
 });
 
 $rules.addEventListener("click", (e) => {
@@ -340,7 +379,7 @@ $rules.addEventListener("click", (e) => {
   if (sw) {
     rules[i].color = sw.dataset.color;
     for (const b of sw.parentElement.children) b.setAttribute("aria-checked", String(b === sw));
-    save();
+    saveRules().catch(report);
     return;
   }
   const act = e.target.closest("[data-act]")?.dataset.act;
@@ -349,7 +388,7 @@ $rules.addEventListener("click", (e) => {
   else if (act === "down" && i < rules.length - 1) [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]];
   else return;
   renderRules();
-  save();
+  saveRules().catch(report);
 });
 
 document.getElementById("rule-add").addEventListener("click", () => {
@@ -363,7 +402,7 @@ document.getElementById("rules-apply").addEventListener("click", async () => {
   $rulesStatus.textContent = "…";
   try {
     // Фон перечитывает настройки из storage — ждём, пока запись дойдёт.
-    await save();
+    await saveRules();
     const n = await browser.runtime.sendMessage({ type: "applyGroupRules" });
     $rulesStatus.textContent = n ? `Разложено по группам: ${n}` : "Подходящих вкладок вне групп нет";
   } catch (err) {
@@ -574,7 +613,7 @@ function renderBackgroundSliders() {
         settings.background = { ...settings.background, [key]: Number(input.value) };
         value.textContent = input.value + unit;
         applyBackgroundPreview();
-        saveSoon();
+        saveSoon({ background: { [key]: Number(input.value) } });
       });
       row.append(name, input, value);
       return row;
@@ -639,7 +678,7 @@ document.getElementById("bg-remove").addEventListener("click", () => removeBackg
 document.getElementById("bg-reset").addEventListener("click", () => {
   settings.background = { ...S.normalizeSettings(null).background };
   renderBackgroundSliders();
-  save();
+  save({ background: settings.background }).catch(report);
 });
 
 async function renderBackground() {
@@ -748,7 +787,8 @@ async function checkContainers() {
       browser.runtime.getPlatformInfo().catch(() => ({ os: "linux" })),
     ]);
     os = info.os;
-    settings = S.normalizeSettings(stored[S.SETTINGS_KEY]);
+    storedSettings = S.normalizeSettings(stored[S.SETTINGS_KEY]);
+    settings = storedSettings;
     rules = settings.groupRules.map((r) => ({ ...r }));
     readSystemColors();
     renderColors();
@@ -760,15 +800,29 @@ async function checkContainers() {
   }
 })();
 
-// Настройку поменяли в другом месте (панель запомнила «раскрыт ли блок»,
-// вторая вкладка настроек) — переключатели показывают правду. Правила в
-// редакторе не трогаем, пока их здесь же правят.
+// При внешней записи сохраняем локальные изменения, ожидающие отправки.
+function syncControls() {
+  const draft = S.mergeSettingsPatch(activePatch, pendingPatch);
+  settings = S.normalizeSettings(S.mergeSettingsPatch(storedSettings, draft));
+  renderToggles();
+  renderColors();
+  for (const input of document.querySelectorAll("[data-bg]")) {
+    input.value = settings.background[input.dataset.bg];
+    input.nextElementSibling.textContent = input.value + (input.dataset.bg === "blur" ? " px" : "%");
+  }
+  applyBackgroundPreview();
+}
+
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes[PLUGINS_KEY]) renderPlugins().catch(report);
   if (area !== "local" || !changes[S.SETTINGS_KEY]) return;
-  const next = S.normalizeSettings(changes[S.SETTINGS_KEY].newValue);
-  settings = { ...next, groupRules: settings.groupRules };
-  renderToggles();
-  renderColors();
+  const previous = storedSettings;
+  storedSettings = S.normalizeSettings(changes[S.SETTINGS_KEY].newValue);
+  syncControls();
+  if (!Object.hasOwn(activePatch, "groupRules") && !Object.hasOwn(pendingPatch, "groupRules") &&
+      JSON.stringify(previous.groupRules) !== JSON.stringify(storedSettings.groupRules)) {
+    rules = storedSettings.groupRules.map((rule) => ({ ...rule }));
+    renderRules();
+  }
 });
 if (browser.commands && browser.commands.onChanged) browser.commands.onChanged.addListener(() => renderShortcuts().catch(report));

@@ -252,9 +252,18 @@ async function loadPanelBackground() {
   setPanelBackgroundImage((await browser.storage.local.get(key))[key]);
 }
 
-function saveSettings(patch) {
-  state.settings = { ...state.settings, ...patch };
-  return browser.storage.local.set({ [SidebarSettings.SETTINGS_KEY]: state.settings });
+async function saveSettings(patch) {
+  const status = document.getElementById("settings-error");
+  try {
+    await browser.runtime.sendMessage({ type: "patchSettings", patch });
+    status.hidden = true;
+  } catch (err) {
+    report(err);
+    status.hidden = false;
+    status.querySelector("button").onclick = () => run(saveSettings(patch));
+    return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- горячие клавиши

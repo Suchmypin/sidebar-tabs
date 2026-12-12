@@ -1671,8 +1671,26 @@ async function closeDuplicatesInWindow(tab) {
 
 if (browser.commands && browser.commands.onCommand) browser.commands.onCommand.addListener(runCommand);
 
+let settingsWriteQueue = Promise.resolve();
+
+function patchSettings(patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Некорректные настройки");
+  const write = settingsWriteQueue.then(async () => {
+    const stored = await browser.storage.local.get(Settings.SETTINGS_KEY);
+    const current = Settings.normalizeSettings(stored[Settings.SETTINGS_KEY]);
+    const next = Settings.normalizeSettings(Settings.mergeSettingsPatch(current, patch));
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      await browser.storage.local.set({ [Settings.SETTINGS_KEY]: next });
+    }
+    return next;
+  });
+  settingsWriteQueue = write.catch(() => {});
+  return write;
+}
+
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== "object") return undefined;
+  if (msg.type === "patchSettings") return patchSettings(msg.patch);
   if (msg.type === "getVolumes") return Promise.resolve(Object.fromEntries(tabVolumes));
   if (msg.type === "setVolume" && Number.isInteger(msg.tabId)) return setTabVolume(msg.tabId, msg.volume);
   if (msg.type === "getMic") return Promise.resolve(Object.fromEntries(micSettings));
