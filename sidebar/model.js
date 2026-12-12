@@ -121,14 +121,14 @@ function iconFor(tab, cache) {
 // Решает, что означает бросок перетаскиваемых вкладок. Порядок в панели и
 // принадлежность группе задаются одним жестом:
 //   before/after вкладки  — встать рядом и принять её группу (или выйти из группы);
-//   onto вкладки          — объединиться с ней в группу (новую или её существующую);
+//   onto вкладки          — создать группу или подгруппу с этой вкладкой;
 //   onto заголовка группы — вступить в эту группу;
 //   end (пустое место)    — выйти из групп и уйти в конец окна.
 // Возвращает намерение { group, anchor } или null, если бросок бессмысленный.
 // Индекс для tabs.move здесь не считается: групповые операции сами двигают
 // вкладки, поэтому индекс вычисляется уже после них по свежему состоянию
 // (см. computeMoveIndex).
-function planDrop(draggedIds, target, tabsById) {
+function planDrop(draggedIds, target, tabsById, parents = new Map(), createSubgroups = true) {
   const dragged = draggedIds.filter((id) => !(target.tabId !== undefined && id === target.tabId && target.zone === "onto"));
   if (dragged.length === 0) return null;
 
@@ -143,12 +143,15 @@ function planDrop(draggedIds, target, tabsById) {
 
   if (target.kind === "group") {
     if (anyPinned) return null;
-    // Верхний край заголовка — место МЕЖДУ группами: без него нельзя было бы
-    // поставить вкладку вне групп между двумя соседними группами.
-    if (target.zone === "before") {
-      const first = groupMembers(tabsById, target.groupId)[0];
-      if (!first || dragged.includes(first.id)) return null;
-      return { ids: dragged, group: { type: "ungroup" }, anchor: { tabId: first.id, side: "before" } };
+    if (target.zone === "before" || target.zone === "after") {
+      const members = groupMembers(tabsById, target.groupId);
+      const edge = target.zone === "before" ? members[0] : members.at(-1);
+      if (!edge || dragged.includes(edge.id)) return null;
+      const parentId = parents.get(target.groupId);
+      // Firefox держит вкладки родителя подряд. Панель показывает их перед
+      // заголовками его подгрупп.
+      if (parentId !== undefined) return { ids: dragged, group: { type: "join", groupId: parentId }, anchor: null };
+      return { ids: dragged, group: { type: "ungroup" }, anchor: { tabId: edge.id, side: target.zone } };
     }
     return { ids: dragged, group: { type: "join", groupId: target.groupId }, anchor: null };
   }
@@ -166,9 +169,10 @@ function planDrop(draggedIds, target, tabsById) {
   if (anyPinned) return null;
 
   if (target.zone === "onto") {
-    const group = isGrouped(targetTab)
-      ? { type: "join", groupId: targetTab.groupId }
-      : { type: "new", withTabId: targetTab.id };
+    if (isGrouped(targetTab) && createSubgroups) {
+      return { ids: dragged, group: { type: "subgroup", withTabId: targetTab.id }, anchor: null };
+    }
+    const group = isGrouped(targetTab) ? { type: "join", groupId: targetTab.groupId } : { type: "new", withTabId: targetTab.id };
     return { ids: dragged, group, anchor: { tabId: targetTab.id, side: "after" } };
   }
 
@@ -184,17 +188,14 @@ function groupMembers(tabsById, groupId) {
   return members.sort((a, b) => a.index - b.index);
 }
 
-// Перенос группы целиком. Группа не может встать внутрь другой группы,
-// поэтому любая цель внутри чужой группы "притягивается" к её краю:
-// верхняя половина — перед этой группой, нижняя — после неё.
-// Возвращает { groupId, memberIds, anchor } или null.
-function planGroupDrop(groupId, target, tabsById) {
+// Середина цели вкладывает дерево, край меняет порядок среди соседей.
+function planGroupDrop(groupId, target, tabsById, parents = new Map()) {
   const memberIds = groupMembers(tabsById, groupId).map((t) => t.id);
 
   if (target.kind === "end") return { groupId, memberIds, anchor: { end: true } };
 
   let otherGroupId;
-  let side = target.zone === "after" ? "after" : "before";
+  const side = target.zone === "after" ? "after" : "before";
 
   if (target.kind === "group") {
     otherGroupId = target.groupId;
@@ -208,11 +209,18 @@ function planGroupDrop(groupId, target, tabsById) {
     otherGroupId = t.groupId;
   }
 
-  if (otherGroupId === groupId) return null;
+  if (!LayoutGroupTree.canSetParent(parents, groupId, otherGroupId)) return null;
+  if (target.zone === "onto") {
+    if (parents.get(groupId) === otherGroupId) return null;
+    return { groupId, memberIds, parentId: otherGroupId, anchor: null };
+  }
   const other = groupMembers(tabsById, otherGroupId);
   if (other.length === 0) return null;
   const edge = side === "before" ? other[0] : other[other.length - 1];
-  return { groupId, memberIds, anchor: { tabId: edge.id, side } };
+  const parentId = parents.get(otherGroupId);
+  const plan = { groupId, memberIds, anchor: { tabId: edge.id, side } };
+  if (parentId !== undefined) plan.parentId = parentId;
+  return plan;
 }
 
 // Итоговый index для tabs.move(ids, {index}) по свежему списку вкладок окна.

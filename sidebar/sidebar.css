@@ -293,7 +293,7 @@ button:not(:disabled),
 
 /* Вкладки группы: отступ и цветная линия группы слева. */
 .tab.in-group {
-  margin-inline-start: calc(var(--unit-13) + min(var(--group-depth, 0), 8) * var(--subgroup-indent));
+  margin-inline-start: calc(var(--unit-13) + min(var(--group-depth, 0) * var(--subgroup-indent), 22%));
 }
 
 .tab.in-group::before {
@@ -596,7 +596,7 @@ button:not(:disabled),
   gap: var(--unit-4);
   padding: 0 var(--unit-2) 0 var(--unit-4);
   margin: var(--unit-4) var(--unit-4) var(--unit-1);
-  margin-inline-start: calc(var(--unit-4) + min(var(--group-depth, 0), 8) * var(--subgroup-indent));
+  margin-inline-start: calc(var(--unit-4) + min(var(--group-depth, 0) * var(--subgroup-indent), 22%));
   border-radius: var(--radius);
   transition: background-color var(--motion-hover);
 }
@@ -814,10 +814,16 @@ button:not(:disabled),
   box-shadow: inset calc(-1 * var(--unit-2)) 0 0 var(--accent);
 }
 
-.drop-onto {
-  outline: var(--unit-1-5) dashed var(--accent);
-  outline-offset: calc(-1 * var(--unit-1-5));
+.drop-onto,
+.tab.drop-nest {
+  outline: var(--unit-1) solid var(--accent);
+  outline-offset: calc(-1 * var(--unit-1));
   background: var(--selected);
+}
+
+.tab.drop-nest::before {
+  width: var(--unit-4);
+  background: var(--accent);
 }
 
 #scroll.drop-end #filler {

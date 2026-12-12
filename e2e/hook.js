@@ -246,6 +246,25 @@
         }));
         return true;
       }
+      case "uiDrag": {
+        const view = panel();
+        const from = view.document.querySelector(cmd.from);
+        const to = view.document.querySelector(cmd.to);
+        const rect = to.getBoundingClientRect();
+        const dataTransfer = new view.DataTransfer();
+        const event = (type) => new view.DragEvent(type, {
+          bubbles: true, cancelable: true, dataTransfer,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height * cmd.position,
+        });
+        from.dispatchEvent(event("dragstart"));
+        to.dispatchEvent(event("dragover"));
+        const indicator = view.document.querySelector(".drop-onto, .drop-nest, .drop-before, .drop-after");
+        const feedback = indicator?.className ?? "";
+        to.dispatchEvent(event("drop"));
+        from.dispatchEvent(event("dragend"));
+        return feedback;
+      }
       case "uiRenameGroup": {
         const view = panel();
         const input = view.document.querySelector(`[data-gid="${cmd.groupId}"] .rename`);

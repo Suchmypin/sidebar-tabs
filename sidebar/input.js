@@ -206,7 +206,7 @@ function dropTargetAt(e, kind) {
       if (kind !== "tabs") return null;
       return { kind: "tab", tabId: Number(tabEl.dataset.id), zone: dropZone(e.clientX - r.left, r.width, false) };
     }
-    const zone = dropZone(e.clientY - r.top, r.height, hasGroups && kind !== "group");
+    const zone = dropZone(e.clientY - r.top, r.height, hasGroups && (kind !== "group" || tabEl.classList.contains("in-group")));
     return { kind: "tab", tabId: Number(tabEl.dataset.id), zone };
   }
 
@@ -214,8 +214,7 @@ function dropTargetAt(e, kind) {
   if (groupEl && hasGroups) {
     const r = groupEl.getBoundingClientRect();
     const y = e.clientY - r.top;
-    const zone =
-      kind === "group" ? (y < r.height / 2 ? "before" : "after") : y < r.height * 0.25 ? "before" : "onto";
+    const zone = dropZone(y, r.height, true);
     return { kind: "group", groupId: Number(groupEl.dataset.gid), zone };
   }
 
@@ -241,15 +240,36 @@ function anchorIndicator(anchor) {
 }
 
 function indicatorFor(target, kind) {
+  const targetTab = state.tabs.get(target.tabId);
+  const gid = target.kind === "group" ? target.groupId : targetTab?.groupId;
   if (kind === "group") {
-    const plan = planGroupDrop(dragGroupId === null ? NaN : dragGroupId, target, state.tabs);
-    return plan ? anchorIndicator(plan.anchor) : [null];
+    const plan = planGroupDrop(dragGroupId, target, state.tabs, state.groupParents);
+    if (!plan) return [null];
+    if (target.zone === "onto") return [els.get("g" + gid), "drop-onto"];
+    if (state.groups.has(gid)) return groupEdgeIndicator(gid, target.zone);
+    return anchorIndicator(plan.anchor);
   }
+  const plan = dragTabIds && kind === "tabs" ? planDrop(dragTabIds, target, state.tabs, state.groupParents) : null;
+  if (dragTabIds && kind === "tabs" && !plan) return [null];
   if (target.kind === "end") return [$scroll, "drop-end"];
   if (target.kind === "group") {
-    return [els.get("g" + target.groupId), target.zone === "before" ? "drop-before" : "drop-onto"];
+    if (target.zone === "onto") return [els.get("g" + gid), "drop-onto"];
+    return groupEdgeIndicator(gid, target.zone);
   }
-  return [els.get((state.tabs.get(target.tabId) || {}).pinned ? "p" + target.tabId : "t" + target.tabId), "drop-" + target.zone];
+  const row = els.get((targetTab?.pinned ? "p" : "t") + target.tabId);
+  return [row, plan?.group?.type === "subgroup" ? "drop-nest" : "drop-" + target.zone];
+}
+
+function groupEdgeIndicator(gid, zone) {
+  let row = els.get("g" + gid);
+  if (!row || zone === "before") return [row, "drop-before"];
+  const depth = Number(row.dataset.depth);
+  for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
+    if (next.dataset.key?.startsWith("g") ? Number(next.dataset.depth) <= depth :
+        !next._row || next._row.groupId === NO_GROUP || next._row.depth < depth) break;
+    row = next;
+  }
+  return [row, "drop-after"];
 }
 
 // Автопрокрутка у краёв списка. dragover приходит слишком редко для плавной
@@ -325,11 +345,12 @@ document.addEventListener("dragstart", (e) => {
     dragGroupId = gid;
     e.dataTransfer.setData(GROUP_MIME, String(gid));
     e.dataTransfer.effectAllowed = "move";
-    for (const t of tabsOfGroup(gid)) {
-      const row = els.get("t" + t.id);
-      if (row) row.classList.add("dragging");
+    const header = els.get("g" + gid);
+    const [last] = groupEdgeIndicator(gid, "after");
+    for (let row = header; row; row = row.nextElementSibling) {
+      row.classList.add("dragging");
+      if (row === last) break;
     }
-    els.get("g" + gid).classList.add("dragging");
     return;
   }
 
@@ -403,8 +424,8 @@ document.addEventListener("drop", (e) => {
   }
 });
 
-async function executeDrop(ids, target) {
-  const plan = planDrop(ids, target, state.tabs);
+async function executeDrop(ids, target, createSubgroups = true) {
+  const plan = planDrop(ids, target, state.tabs, state.groupParents, createSubgroups);
   if (!plan) return;
 
   try {
@@ -417,6 +438,11 @@ async function executeDrop(ids, target) {
         await browser.tabs.group({ tabIds: plan.ids, groupId: plan.group.groupId });
       } else if (plan.group.type === "new") {
         state.renameGroupId = await browser.tabs.group({ tabIds: [plan.group.withTabId, ...plan.ids] });
+      } else if (plan.group.type === "subgroup") {
+        state.renameGroupId = await browser.runtime.sendMessage({
+          type: "subgroupFromTabs",
+          tabIds: [plan.group.withTabId, ...plan.ids],
+        });
       } else if (plan.group.type === "ungroup") {
         const grouped = plan.ids.filter((id) => state.tabs.has(id) && isGrouped(state.tabs.get(id)));
         if (grouped.length) await browser.tabs.ungroup(grouped);
@@ -441,14 +467,18 @@ async function executeDrop(ids, target) {
 // одной через tabs.move разрывал бы группу — первая же унесённая вкладка
 // перестаёт соседствовать с остальными и выпадает из неё.
 async function executeGroupDrop(gid, target) {
-  if (typeof browser.tabGroups.move !== "function") return;
-  const plan = planGroupDrop(gid, target, state.tabs);
+  const plan = planGroupDrop(gid, target, state.tabs, state.groupParents);
   if (!plan) return;
   const foreign = !state.groups.has(gid);
 
   try {
+    if (!plan.anchor && !foreign) {
+      await browser.runtime.sendMessage({ type: "setGroupParent", groupId: gid, parentId: plan.parentId });
+      return;
+    }
+    if (typeof browser.tabGroups.move !== "function") return;
     const fresh = await browser.tabs.query({ windowId: state.windowId });
-    const index = computeMoveIndex(fresh, plan.memberIds, plan.anchor);
+    const index = computeMoveIndex(fresh, plan.memberIds, plan.anchor || { end: true });
     if (index === null) return;
     await browser.tabGroups.move(gid, foreign ? { windowId: state.windowId, index } : { index });
 
@@ -461,6 +491,7 @@ async function executeGroupDrop(gid, target) {
         await browser.tabGroups.move(gid, { index: index + (index - first.index) });
       }
     }
+    await browser.runtime.sendMessage({ type: "setGroupParent", groupId: gid, parentId: plan.parentId });
   } catch (err) {
     report(err);
   }
@@ -500,7 +531,8 @@ async function dropUrls(urls, target) {
   );
   await executeDrop(
     created.map((t) => t.id),
-    target
+    target,
+    false
   );
 }
 

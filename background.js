@@ -173,20 +173,51 @@ function restoreGroupParents(groups, matched) {
   if (links.length) return groupHierarchy.restore(links);
 }
 
-async function createSubgroup(parentId) {
-  const parent = await browser.tabGroups.get(parentId);
-  const groups = await browser.tabGroups.query({ windowId: parent.windowId });
+async function expandGroupBranch(groupId, groups) {
   const byId = new Map(groups.map((group) => [group.id, group]));
   const parents = GroupTree.groupParents(await groupHierarchy.get(), byId);
-  const tab = await browser.tabs.create({ windowId: parent.windowId, active: false });
-  const id = await browser.tabs.group({ tabIds: [tab.id], createProperties: { windowId: parent.windowId } });
-  await groupHierarchy.set(id, parentId);
-  await browser.tabGroups.update(id, { title: "Подгруппа", color: parent.color });
-  for (let ancestor = parentId; ancestor !== undefined; ancestor = parents.get(ancestor)) {
+  for (let ancestor = groupId; ancestor !== undefined; ancestor = parents.get(ancestor)) {
     if (byId.get(ancestor)?.collapsed) await browser.tabGroups.update(ancestor, { collapsed: false });
   }
-  await browser.tabs.update(tab.id, { active: true });
+}
+
+async function createSubgroup(parentId, tabIds) {
+  const parent = await browser.tabGroups.get(parentId);
+  const { windowId } = parent;
+  const groups = await browser.tabGroups.query({ windowId });
+  let newTab;
+  if (!tabIds) {
+    newTab = await browser.tabs.create({ windowId, active: false });
+    tabIds = [newTab.id];
+  }
+  const members = await browser.tabs.query({ windowId, groupId: parentId });
+  let placeholder;
+  if (members.length && members.every((tab) => tabIds.includes(tab.id))) {
+    // У нативной группы Firefox должна оставаться хотя бы одна вкладка.
+    placeholder = await browser.tabs.create({ windowId, active: false });
+  }
+  let id;
+  try {
+    if (placeholder) await browser.tabs.group({ tabIds: [placeholder.id], groupId: parentId });
+    id = await browser.tabs.group({ tabIds, createProperties: { windowId } });
+  } catch (err) {
+    if (placeholder) await browser.tabs.remove(placeholder.id).catch(() => {});
+    throw err;
+  }
+  await groupHierarchy.set(id, parentId);
+  await browser.tabGroups.update(id, { title: "Подгруппа", color: parent.color });
+  await expandGroupBranch(parentId, groups);
+  if (newTab) await browser.tabs.update(newTab.id, { active: true });
   return id;
+}
+
+async function setGroupParent(groupId, parentId) {
+  if (parentId === undefined) return groupHierarchy.set(groupId, undefined);
+  const group = await browser.tabGroups.get(groupId);
+  const groups = await browser.tabGroups.query({ windowId: group.windowId });
+  if (!groups.some((parent) => parent.id === parentId)) throw new Error("Родительская группа находится в другом окне");
+  await groupHierarchy.set(groupId, parentId);
+  await expandGroupBranch(parentId, groups);
 }
 
 async function promoteSubgroup(groupId) {
@@ -1737,6 +1768,14 @@ function patchSettings(patch) {
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== "object") return undefined;
   if (msg.type === "createSubgroup" && Number.isInteger(msg.groupId)) return createSubgroup(msg.groupId);
+  if (msg.type === "subgroupFromTabs" && Array.isArray(msg.tabIds) && msg.tabIds.length > 1 && msg.tabIds.every(Number.isInteger)) {
+    return browser.tabs.get(msg.tabIds[0]).then((tab) => {
+      if (!isGroupedTab(tab)) throw new Error("Вкладка больше не в группе");
+      return createSubgroup(tab.groupId, msg.tabIds);
+    });
+  }
+  if (msg.type === "setGroupParent" && Number.isInteger(msg.groupId) &&
+      (msg.parentId === undefined || Number.isInteger(msg.parentId))) return setGroupParent(msg.groupId, msg.parentId);
   if (msg.type === "promoteSubgroup" && Number.isInteger(msg.groupId)) return promoteSubgroup(msg.groupId);
   if (msg.type === "patchSettings") return patchSettings(msg.patch);
   if (msg.type === "getVolumes") return Promise.resolve(Object.fromEntries(tabVolumes));

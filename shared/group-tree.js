@@ -86,7 +86,7 @@
     };
   }
 
-  const api = { GROUP_PARENTS_KEY, groupParents, readGroupParents, savedGroupLinks, createGroupHierarchy };
+  const api = { GROUP_PARENTS_KEY, canSetParent, groupParents, readGroupParents, savedGroupLinks, createGroupHierarchy };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else globalThis.SidebarGroupTree = api;
 })();

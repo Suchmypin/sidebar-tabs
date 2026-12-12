@@ -101,10 +101,11 @@ test("planDrop: бросок на середину вкладки вне гру�
   assert.deepEqual(plan.anchor, { tabId: 1, side: "after" });
 });
 
-test("planDrop: бросок на середину вкладки в группе — вступление в её группу", () => {
+test("planDrop: бросок на середину вкладки в группе создаёт подгруппу", () => {
   const tabs = byId([tab(1, 0, { groupId: 5 }), tab(2, 1)]);
   const plan = planDrop([2], { kind: "tab", tabId: 1, zone: "onto" }, tabs);
-  assert.deepEqual(plan.group, { type: "join", groupId: 5 });
+  assert.deepEqual(plan.group, { type: "subgroup", withTabId: 1 });
+  assert.equal(plan.anchor, null);
 });
 
 test("planDrop: before/after вкладки принимают её принадлежность группе", () => {
@@ -209,7 +210,7 @@ test("planDrop: верхний край заголовка группы — вн
   assert.deepEqual(plan, { ids: [4], group: { type: "ungroup" }, anchor: { tabId: 2, side: "before" } });
 });
 
-test("planDrop: середина/низ заголовка группы — вступление в группу", () => {
+test("planDrop: середина заголовка группы — вступление в группу", () => {
   const tabs = byId([tab(1, 0, { groupId: 5 }), tab(2, 1)]);
   assert.deepEqual(planDrop([2], { kind: "group", groupId: 5, zone: "onto" }, tabs).group, { type: "join", groupId: 5 });
 });

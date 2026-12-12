@@ -1271,6 +1271,40 @@ scenario("перезапуск: подгруппы создаются через
     { selector: `${header(returnedLeaf)}[data-depth="1"]` }, (rows) => rows.length === 1);
 });
 
+scenario("перетаскивание: вкладки создают подгруппу, группа переносится вместе с потомками", async () => {
+  const windowId = await cmd("uiOpen");
+  panelOpened = true;
+  const [first, second, outside] = await Promise.all(["a", "b", "c"].map((id) =>
+    cmd("open", { url: page("blank", "dragTree=" + id), windowId, active: false })));
+  const parent = await cmd("groupTabs", { tabIds: [first, second], title: "Родитель" });
+  const target = await cmd("groupTabs", { tabIds: [outside], title: "Цель" });
+  const tab = (id) => `[data-key="t${id}"]`;
+  const group = (id) => `[data-gid="${id}"]`;
+  const visible = (selector) => waitCmd("строка отрисована", "uiQuery", { selector }, (rows) => rows.length === 1);
+  const drag = (from, to, position = 0.5) => cmd("uiDrag", { from, to, position });
+  await visible(tab(first));
+  await visible(tab(second));
+  check((await drag(tab(second), tab(first))).includes("drop-nest"), "показано создание подгруппы", null);
+  const childRows = await visible(".group[data-depth='1']");
+  const child = Number(childRows[0].data.gid);
+  await waitCmd("обе вкладки в подгруппе, родитель сохранился", "tabsAll", {}, (tabs) =>
+    [first, second].every((id) => tabs.some((entry) => entry.id === id && entry.groupId === child)) &&
+    tabs.some((entry) => entry.groupId === parent));
+  await cmd("uiRenameGroup", { groupId: child, title: "Подгруппа" });
+
+  await visible(group(target));
+  check((await drag(group(parent), group(target))).includes("drop-onto"), "показано вложение группы", null);
+  await visible(`${group(parent)}[data-depth="1"]`);
+  await visible(`${group(child)}[data-depth="2"]`);
+  check(await drag(group(target), group(child)) === "", "цикл отклонён до броска", null);
+  await visible(`${group(target)}[data-depth="0"]`);
+  check((await drag(group(parent), group(target), 0.1)).includes("drop-before"), "край показывает вставку рядом", null);
+  await visible(`${group(parent)}[data-depth="0"]`);
+  await visible(`${group(child)}[data-depth="1"]`);
+  await cmd("closeWindow", { windowId });
+  panelOpened = false;
+});
+
 // После перезапусков: сценарий открывает своё окно, панель здесь уже не нужна.
 scenario("закрыли все обычные вкладки: остаётся не закреплённая, а новая пустая вкладка", async () => {
   const windowId = await cmd("openWindow", { url: page("blank", "only=pin") });
