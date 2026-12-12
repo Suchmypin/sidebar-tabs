@@ -1,0 +1,230 @@
+/* Общие токены боковой панели и настроек. Цвета темы задаются на :root. */
+
+:root {
+  color-scheme: light dark;
+  --bg: Canvas;
+  --fg: CanvasText;
+  --accent: AccentColor;
+  --on-accent: AccentColorText;
+  --surface: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  --raised: color-mix(in srgb, var(--fg) 12%, var(--bg));
+  --menu-bg: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  --menu-fg: var(--fg);
+  --card: var(--surface);
+  --border: color-mix(in srgb, var(--fg) 11%, transparent);
+  --hover: color-mix(in srgb, var(--fg) 7%, transparent);
+  --press: color-mix(in srgb, var(--fg) 12%, transparent);
+  --field: var(--hover);
+  --dim: color-mix(in srgb, var(--fg) 62%, var(--bg));
+  --faint: color-mix(in srgb, var(--fg) 40%, var(--bg));
+  --selected: color-mix(in srgb, var(--accent) 22%, transparent);
+  --track: color-mix(in srgb, var(--fg) 18%, transparent);
+  --focus-ring: color-mix(in srgb, var(--accent) 45%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 55%, transparent);
+  --danger-wash: color-mix(in srgb, var(--c-red) 16%, transparent);
+  --solid-white: #fff;
+
+  --c-grey: #9e9ea8;
+  --c-blue: #4f9bff;
+  --c-purple: #b07cff;
+  --c-cyan: #2fc4d6;
+  --c-green: #45c27a;
+  --c-yellow: #e7b416;
+  --c-orange: #ff8a3d;
+  --c-red: #ff5c5c;
+  --c-pink: #f56ec4;
+
+  --unit-1: 1px;
+  --unit-1-5: 1.5px;
+  --unit-2: 2px;
+  --unit-3: 3px;
+  --unit-3-5: 3.5px;
+  --unit-4: 4px;
+  --unit-5: 5px;
+  --unit-6: 6px;
+  --unit-7: 7px;
+  --unit-8: 8px;
+  --unit-9: 9px;
+  --unit-10: 10px;
+  --unit-11: 11px;
+  --unit-12: 12px;
+  --unit-13: 13px;
+  --unit-14: 14px;
+  --unit-15: 15px;
+  --unit-16: 16px;
+  --unit-17: 17px;
+  --unit-18: 18px;
+  --unit-20: 20px;
+  --unit-22: 22px;
+  --unit-23: 23px;
+  --unit-24: 24px;
+  --unit-26: 26px;
+  --unit-27: 27px;
+  --unit-28: 28px;
+  --unit-30: 30px;
+  --unit-31: 31px;
+  --unit-32: 32px;
+  --unit-34: 34px;
+  --unit-36: 36px;
+  --unit-37: 37px;
+  --unit-38: 38px;
+  --unit-40: 40px;
+  --unit-100: 100px;
+
+  --size-field-min: 74px;
+  --size-label-column: 120px;
+  --size-menu-range-min: 66px;
+  --size-menu-min: 180px;
+  --size-page-bottom: 72px;
+  --size-player-gap: var(--unit-2);
+  --size-player-row: var(--unit-34);
+  --size-preview-controls-min: 260px;
+  --size-preview-height: 250px;
+  --size-preview-width: 170px;
+  --size-rules-field-min: 96px;
+  --size-rules-pattern-min: 220px;
+  --size-rules-width: 240px;
+  --size-settings-controls-min: 118px;
+  --size-settings-max: 720px;
+  --size-preset-height: 62px;
+  --size-preset-min: 148px;
+  --size-tab-row: var(--unit-24);
+  --size-toggle-label-min: 150px;
+  --size-value-column: 52px;
+  --size-volume-min: 64px;
+  --size-wheel-height: 104px;
+  --size-wheel-perspective: 520px;
+  --size-wheel-tall-height: 144px;
+  --size-control: var(--unit-30);
+  --size-icon-button: var(--unit-26);
+  --size-toolbar-button: var(--unit-24);
+  --settings-inset: var(--unit-10);
+
+  --radius-card: 14px;
+  --radius-control: 6px;
+  --radius-hairline: 1px;
+  --radius-large: 10px;
+  --radius-medium: 8px;
+  --radius-panel: 12px;
+  --radius-pill: 999px;
+  --radius-small: 4px;
+  --radius-tiny: 2px;
+
+  --font-interface: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --leading-interface: 1.2;
+  --leading-text: 1.45;
+  --type-body: 14px;
+  --type-caption: 10px;
+  --type-compact: 13px;
+  --type-label: 11px;
+  --type-micro: 9.5px;
+  --type-small: 12px;
+  --type-title: 20px;
+  --weight-bold: 700;
+  --weight-medium: 500;
+  --weight-regular: 400;
+  --weight-semibold: 600;
+
+  --motion-appear: 160ms;
+  --motion-control: 150ms;
+  --motion-cover: 440ms;
+  --motion-eq-fast: 650ms;
+  --motion-eq-medium: 800ms;
+  --motion-eq-slow: 900ms;
+  --motion-folder: 220ms;
+  --motion-hover: 120ms;
+  --motion-lag: 40ms;
+  --motion-layout: 180ms;
+  --motion-pulse: 1200ms;
+  --motion-quick: 100ms;
+  --motion-settle: 240ms;
+  --motion-short-loop: 300ms;
+  --motion-slow: 500ms;
+  --motion-spinner: 550ms;
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --player-cover-opacity: 0.42;
+  --player-cover-quiet-opacity: 0.22;
+  --folder-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --shadow: 0 var(--unit-1) var(--unit-2) rgb(0 0 0 / 0.22), 0 0 0 var(--unit-1) color-mix(in srgb, var(--fg) 5%, transparent);
+  --pop-shadow: 0 var(--unit-10) var(--unit-30) rgb(0 0 0 / 0.32), 0 var(--unit-2) var(--unit-6) rgb(0 0 0 / 0.18), 0 0 0 var(--unit-1) var(--border);
+  --shadow-preview: 0 var(--unit-1) var(--unit-3) rgb(0 0 0 / 0.18);
+  --shadow-thumb: 0 var(--unit-1) var(--unit-3) rgb(0 0 0 / 0.35);
+  --shadow-toast: 0 var(--unit-6) var(--unit-20) rgb(0 0 0 / 0.25);
+}
+
+@supports (color: -moz-dialog) {
+  :root {
+    --bg: -moz-dialog;
+    --fg: -moz-dialogtext;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: var(--unit-2) solid var(--ring);
+  outline-offset: var(--unit-2);
+}
+
+.theme-switching,
+.theme-switching * {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Lucide и совместимые маски. Цвет значка наследуется от контрола. */
+[data-icon]::before {
+  content: "";
+  flex: none;
+  width: var(--icon-size, var(--unit-14));
+  height: var(--icon-size, var(--unit-14));
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+[data-icon="arrow-down"] { --icon: url("../icons/lucide/arrow-down.svg"); }
+[data-icon="arrow-right"] { --icon: url("../icons/lucide/arrow-right.svg"); }
+[data-icon="arrow-up"] { --icon: url("../icons/lucide/arrow-up.svg"); }
+[data-icon="check"] { --icon: url("../icons/lucide/check.svg"); }
+[data-icon="chevron-left"] { --icon: url("../icons/lucide/chevron-left.svg"); }
+[data-icon="chevron-right"] { --icon: url("../icons/lucide/chevron-right.svg"); }
+[data-icon="chevrons-left"] { --icon: url("../icons/lucide/chevrons-left.svg"); }
+[data-icon="chevrons-right"] { --icon: url("../icons/lucide/chevrons-right.svg"); }
+[data-icon="copy"] { --icon: url("../icons/lucide/copy.svg"); }
+[data-icon="image-plus"] { --icon: url("../icons/lucide/image-plus.svg"); }
+[data-icon="mic"] { --icon: url("../icons/lucide/mic.svg"); }
+[data-icon="mic-off"] { --icon: url("../icons/lucide/mic-off.svg"); }
+[data-icon="moon"] { --icon: url("../icons/lucide/moon.svg"); }
+[data-icon="pause"] { --icon: url("../icons/lucide/pause.svg"); }
+[data-icon="pause-fill"] { --icon: url("../icons/lucide/pause-fill.svg"); }
+[data-icon="play"] { --icon: url("../icons/lucide/play.svg"); }
+[data-icon="play-fill"] { --icon: url("../icons/lucide/play-fill.svg"); }
+[data-icon="plus"] { --icon: url("../icons/lucide/plus.svg"); }
+[data-icon="puzzle"] { --icon: url("../icons/lucide/puzzle.svg"); }
+[data-icon="rotate-ccw"] { --icon: url("../icons/lucide/rotate-ccw.svg"); }
+[data-icon="rotate-cw"] { --icon: url("../icons/lucide/rotate-cw.svg"); }
+[data-icon="settings"] { --icon: url("../icons/lucide/settings.svg"); }
+[data-icon="skip-back-fill"] { --icon: url("../icons/lucide/skip-back-fill.svg"); }
+[data-icon="skip-forward-fill"] { --icon: url("../icons/lucide/skip-forward-fill.svg"); }
+[data-icon="tb-copy"] { --icon: url("../icons/lucide/thin/copy.svg"); }
+[data-icon="tb-moon"] { --icon: url("../icons/lucide/thin/moon.svg"); }
+[data-icon="tb-settings"] { --icon: url("../icons/lucide/thin/settings.svg"); }
+[data-icon="tb-x"] { --icon: url("../icons/lucide/thin/x.svg"); }
+[data-icon="trash-2"] { --icon: url("../icons/lucide/trash-2.svg"); }
+[data-icon="volume"] { --icon: url("../icons/lucide/volume.svg"); }
+[data-icon="volume-1"] { --icon: url("../icons/lucide/volume-1.svg"); }
+[data-icon="volume-2"] { --icon: url("../icons/lucide/volume-2.svg"); }
+[data-icon="volume-x"] { --icon: url("../icons/lucide/volume-x.svg"); }
+[data-icon="x"] { --icon: url("../icons/lucide/x.svg"); }

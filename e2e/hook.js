@@ -98,12 +98,26 @@
           center: el.classList.contains("center"),
           playIcon: el.querySelector(".pl-play").dataset.icon,
           playHidden: el.querySelector(".pl-play").hidden,
+          equalizer: panel().getComputedStyle(el.querySelector(".eq")).visibility === "visible",
           // Предыдущий/следующий — на пульте, он про строку в центре.
           prevHidden: !el.classList.contains("center") || panel().document.querySelector('#deck [data-act="previoustrack"]').classList.contains("off"),
           nextHidden: !el.classList.contains("center") || panel().document.querySelector('#deck [data-act="nexttrack"]').classList.contains("off"),
           note: panel().document.getElementById("deck-note").hidden ? "" : panel().document.getElementById("deck-note-text").textContent,
           pending: panel().document.getElementById("player").classList.contains("pending"),
         }));
+      case "uiActivate": {
+        const [tab] = await browser.tabs.query({ url: browser.runtime.getURL("sidebar/sidebar.html") });
+        await browser.tabs.update(tab.id, { active: true });
+        return true;
+      }
+      case "uiPlayerCovers": {
+        const view = panel();
+        return [...view.document.querySelectorAll(".player-cover")].map((el) => {
+          const style = view.getComputedStyle(el);
+          const image = style.backgroundImage;
+          return { image: image === "none" ? image : `${image.length}:${image.slice(-48)}`, opacity: Number(style.opacity) };
+        });
+      }
       case "uiControl": {
         // Регулятор во строке вкладки: виден ли, значок, проценты.
         const el = panel().document.querySelector(cmd.selector);

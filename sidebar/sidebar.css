@@ -7,53 +7,8 @@
    скорость списка они не влияют; при prefers-reduced-motion отключаются. */
 
 :root {
-  color-scheme: light dark;
-  --bg: Canvas;
-  --fg: CanvasText;
-  --accent: AccentColor;
-  --on-accent: AccentColorText;
-  --menu-bg: color-mix(in srgb, var(--fg) 7%, var(--bg));
-  --menu-fg: var(--fg);
-  --border: color-mix(in srgb, var(--fg) 11%, transparent);
-
-  --surface: color-mix(in srgb, var(--fg) 5%, var(--bg));
-  --raised: color-mix(in srgb, var(--fg) 12%, var(--bg));
-  --hover: color-mix(in srgb, var(--fg) 7%, transparent);
-  --press: color-mix(in srgb, var(--fg) 12%, transparent);
-  --dim: color-mix(in srgb, var(--fg) 62%, var(--bg));
-  --faint: color-mix(in srgb, var(--fg) 38%, var(--bg));
-  --selected: color-mix(in srgb, var(--accent) 22%, transparent);
-  --track: color-mix(in srgb, var(--fg) 16%, transparent);
-
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.22), 0 0 0 1px color-mix(in srgb, var(--fg) 5%, transparent);
-  --pop-shadow: 0 10px 30px rgb(0 0 0 / 0.32), 0 2px 6px rgb(0 0 0 / 0.18), 0 0 0 1px var(--border);
-  --radius: 6px;
-  --row-h: 24px;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* Для папки: --ease проходит полпути за первые кадры, на иконке это рывок. */
-  --folder-ease: cubic-bezier(0.4, 0, 0.2, 1);
-
-  --c-grey: #9e9ea8;
-  --c-blue: #4f9bff;
-  --c-purple: #b07cff;
-  --c-cyan: #2fc4d6;
-  --c-green: #45c27a;
-  --c-yellow: #e7b416;
-  --c-orange: #ff8a3d;
-  --c-red: #ff5c5c;
-  --c-pink: #f56ec4;
-}
-
-/* Цвета окна системной темы (GTK на Linux) — точно как у самого Firefox. */
-@supports (color: -moz-dialog) {
-  :root {
-    --bg: -moz-dialog;
-    --fg: -moz-dialogtext;
-  }
-}
-
-* {
-  box-sizing: border-box;
+  --radius: var(--radius-control);
+  --row-h: var(--size-tab-row);
 }
 
 html,
@@ -67,7 +22,7 @@ body {
   flex-direction: column;
   background: var(--bg);
   color: var(--fg);
-  font: 12.5px/1.2 system-ui, sans-serif;
+  font: var(--type-compact)/var(--leading-interface) var(--font-interface);
   user-select: none;
   overflow: hidden;
   -moz-osx-font-smoothing: grayscale;
@@ -95,15 +50,6 @@ button:not(:disabled),
   cursor: pointer;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
-    transition: none !important;
-    animation: none !important;
-  }
-}
-
 /* ---------- картинка на фоне ---------- */
 
 #panel-bg {
@@ -124,12 +70,12 @@ button:not(:disabled),
   container-type: inline-size;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--unit-4);
   /* 31 = 30 внутри + 1 линия снизу: кнопке 24px остаётся ровно по 3px
      сверху и снизу (при нечётном остатке пиксель уходил на одну сторону). */
-  height: 31px;
-  padding: 0 4px 0 11px;
-  border-bottom: 1px solid var(--border);
+  height: var(--unit-31);
+  padding: 0 var(--unit-4) 0 var(--unit-11);
+  border-bottom: var(--unit-1) solid var(--border);
 }
 
 /* Сводка в две строчки слева: сколько вкладок и сколько из них в памяти.
@@ -153,12 +99,12 @@ button:not(:disabled),
 }
 
 #tb-total {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--type-label);
+  font-weight: var(--weight-semibold);
 }
 
 #tb-loaded {
-  font-size: 9.5px;
+  font-size: var(--type-micro);
   color: var(--dim);
 }
 
@@ -172,27 +118,27 @@ button:not(:disabled),
 /* Быстрые действия — значок с числом на полупрозрачной подложке, без рамок. */
 .tb-btn {
   flex: none;
-  height: 24px;
-  min-width: 24px;
+  height: var(--size-toolbar-button);
+  min-width: var(--size-toolbar-button);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 0 8px 0 7px;
-  border-radius: 7px;
+  gap: var(--unit-5);
+  padding: 0 var(--unit-8) 0 var(--unit-7);
+  border-radius: var(--radius-medium);
   background: var(--hover);
   color: var(--dim);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--type-label);
+  font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.12s, color 0.12s, transform 0.1s var(--ease);
+  transition: background-color var(--motion-hover), color var(--motion-hover), transform var(--motion-quick) var(--ease);
 }
 
 .tb-btn[data-icon]::before {
-  width: 14px;
-  height: 14px;
+  width: var(--unit-14);
+  height: var(--unit-14);
 }
 
 .tb-btn:hover {
@@ -239,9 +185,9 @@ button:not(:disabled),
 
 #pinned {
   display: grid;
-  grid-template-columns: repeat(auto-fill, 30px);
-  gap: 4px;
-  padding: 4px;
+  grid-template-columns: repeat(auto-fill, var(--unit-30));
+  gap: var(--unit-4);
+  padding: var(--unit-4);
   flex: none;
 }
 
@@ -250,14 +196,14 @@ button:not(:disabled),
 }
 
 .pin {
-  width: 30px;
-  height: 30px;
+  width: var(--unit-30);
+  height: var(--unit-30);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface);
-  transition: background-color 0.12s, box-shadow 0.12s;
+  transition: background-color var(--motion-hover), box-shadow var(--motion-hover);
 }
 
 .pin:hover {
@@ -266,7 +212,7 @@ button:not(:disabled),
 
 .pin.active {
   background: var(--raised);
-  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent);
+  box-shadow: var(--shadow), inset 0 0 0 var(--unit-1-5) var(--accent);
 }
 
 .pin.selected {
@@ -283,7 +229,7 @@ button:not(:disabled),
   scrollbar-color: color-mix(in srgb, var(--fg) 22%, transparent) transparent;
   display: flex;
   flex-direction: column;
-  padding: 2px 0;
+  padding: var(--unit-2) 0;
 }
 
 #rows,
@@ -299,19 +245,19 @@ button:not(:disabled),
 
 #filler {
   flex: 1;
-  min-height: 24px;
+  min-height: var(--unit-24);
 }
 
 .tab {
   height: var(--row-h);
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 2px 0 7px;
-  margin: 1px 4px;
+  gap: var(--unit-7);
+  padding: 0 var(--unit-2) 0 var(--unit-7);
+  margin: var(--unit-1) var(--unit-4);
   border-radius: var(--radius);
   position: relative;
-  transition: background-color 0.12s, box-shadow 0.12s;
+  transition: background-color var(--motion-hover), box-shadow var(--motion-hover);
 }
 
 .tab:hover {
@@ -325,22 +271,22 @@ button:not(:disabled),
 
 .tab.selected {
   background: var(--selected);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: inset 0 0 0 var(--unit-1) var(--focus-ring);
 }
 
 /* Вкладки группы: отступ и цветная линия группы слева. */
 .tab.in-group {
-  margin-left: 13px;
+  margin-left: var(--unit-13);
 }
 
 .tab.in-group::before {
   content: "";
   position: absolute;
-  left: -7px;
-  top: -1px;
-  bottom: -1px;
-  width: 2px;
-  border-radius: 2px;
+  left: calc(-1 * var(--unit-7));
+  top: calc(-1 * var(--unit-1));
+  bottom: calc(-1 * var(--unit-1));
+  width: var(--unit-2);
+  border-radius: var(--radius-tiny);
   background: color-mix(in srgb, var(--gc, var(--c-grey)) 70%, transparent);
 }
 
@@ -348,12 +294,11 @@ button:not(:disabled),
   background: var(--gc, var(--c-grey));
 }
 
-
 .fav {
-  width: 16px;
-  height: 16px;
+  width: var(--unit-16);
+  height: var(--unit-16);
   flex: none;
-  transition: opacity 0.15s;
+  transition: opacity var(--motion-control);
 }
 
 .title {
@@ -365,7 +310,7 @@ button:not(:disabled),
 }
 
 .tab.active .title {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .tab.discarded .title {
@@ -385,18 +330,18 @@ button:not(:disabled),
 .dup {
   display: none;
   flex: none;
-  height: 20px;
-  min-width: 20px;
-  padding: 0 3.5px;
+  height: var(--unit-20);
+  min-width: var(--unit-20);
+  padding: 0 var(--unit-3-5);
   align-items: center;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   color: var(--c-orange);
   cursor: pointer;
-  transition: background-color 0.12s;
+  transition: background-color var(--motion-hover);
 }
 
 .tab:hover .dup {
-  padding: 0 7px;
+  padding: 0 var(--unit-7);
   background: color-mix(in srgb, var(--c-orange) 14%, transparent);
 }
 
@@ -409,8 +354,8 @@ button:not(:disabled),
 }
 
 .dup[data-icon]::before {
-  width: 12px;
-  height: 12px;
+  width: var(--unit-12);
+  height: var(--unit-12);
 }
 
 /* Контейнер Firefox: цветная полоска справа (слева — линия группы). */
@@ -418,19 +363,19 @@ button:not(:disabled),
   content: "";
   position: absolute;
   right: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 3px;
-  border-radius: 3px;
+  top: var(--unit-4);
+  bottom: var(--unit-4);
+  width: var(--unit-3);
+  border-radius: var(--radius-small);
   background: var(--cc);
 }
 
 .pin.ctx {
-  box-shadow: inset 0 0 0 1.5px var(--cc);
+  box-shadow: inset 0 0 0 var(--unit-1-5) var(--cc);
 }
 
 .pin.ctx.active {
-  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--cc);
+  box-shadow: var(--shadow), inset 0 0 0 var(--unit-1-5) var(--cc);
 }
 
 /* ---------- регулятор громкости: значок, который раздвигается ---------- */
@@ -439,10 +384,10 @@ button:not(:disabled),
   flex: none;
   display: flex;
   align-items: center;
-  height: 20px;
-  border-radius: 999px;
+  height: var(--unit-20);
+  border-radius: var(--radius-pill);
   color: var(--dim);
-  transition: background-color 0.18s, color 0.12s, box-shadow 0.18s;
+  transition: background-color var(--motion-layout), color var(--motion-hover), box-shadow var(--motion-layout);
 }
 
 /* Значки справа (дубликат, микрофон, звук, крестик) стоят плотной группой:
@@ -451,7 +396,7 @@ button:not(:disabled),
 .tab.has-dup .dup + .mic + .audio,
 .mic.shown + .audio,
 .mic[data-open] + .audio {
-  margin-left: -4px;
+  margin-left: calc(-1 * var(--unit-4));
 }
 
 .audio:not(.shown):not([data-open]),
@@ -480,14 +425,14 @@ button:not(:disabled),
 
 .vicon {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: var(--unit-20);
+  height: var(--unit-20);
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
   cursor: pointer;
-  transition: background-color 0.12s;
+  transition: background-color var(--motion-hover);
 }
 
 .vicon:hover {
@@ -495,8 +440,8 @@ button:not(:disabled),
 }
 
 .vicon[data-icon]::before {
-  width: 13px;
-  height: 13px;
+  width: var(--unit-13);
+  height: var(--unit-13);
 }
 
 /* Ползунок прячется в нулевую ширину и плавно раздвигается. */
@@ -505,19 +450,19 @@ button:not(:disabled),
   overflow: hidden;
   display: flex;
   align-items: center;
-  transition: width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: width var(--motion-settle) cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .vexp[data-open] .vslide {
-  width: 74px;
+  width: var(--size-field-min);
 }
 
 .vslide .range {
   flex: none;
-  width: 66px;
-  margin: 0 4px;
+  width: var(--size-menu-range-min);
+  margin: 0 var(--unit-4);
   opacity: 0;
-  transition: opacity 0.16s 0.04s;
+  transition: opacity var(--motion-appear) var(--motion-lag);
 }
 
 .vexp[data-open] .vslide .range {
@@ -525,7 +470,7 @@ button:not(:disabled),
 }
 
 .vpct {
-  font-size: 10.5px;
+  font-size: var(--type-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -536,13 +481,13 @@ button:not(:disabled),
 /* Отступ справа нужен только раскрытому значку (у него подложка);
    в покое проценты стоят вплотную к соседям. */
 .vexp .vpct {
-  padding-right: 1px;
+  padding-right: var(--unit-1);
 }
 
 .vexp[data-open] .vpct {
   min-width: 3.1em;
   text-align: right;
-  padding-right: 7px;
+  padding-right: var(--unit-7);
 }
 
 .vexp.blocked {
@@ -552,50 +497,50 @@ button:not(:disabled),
 /* Крестик (у недавно закрытых — значок 18px). */
 .close {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: var(--unit-18);
+  height: var(--unit-18);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   color: var(--dim);
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--motion-hover), color var(--motion-hover);
 }
 
 .close:hover {
-  background: color-mix(in srgb, var(--c-red) 16%, transparent);
+  background: var(--danger-wash);
   color: var(--c-red);
 }
 
 /* Подпись значка дубликатов: видна при наведении на строку. */
 .lbl {
   display: none;
-  margin-left: 4px;
+  margin-left: var(--unit-4);
   white-space: nowrap;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--type-label);
+  font-weight: var(--weight-medium);
   line-height: 1;
   pointer-events: none;
   /* Кириллица в этом шрифте сидит в строке ниже середины — подпись была
      на пиксель ниже центра плашки (замер по снимку). */
   position: relative;
-  top: -1px;
+  top: calc(-1 * var(--unit-1));
 }
 
 /* Крестик вкладки и «+» группы — квадратные значки без подписи:
    у активной вкладки крестик виден всегда, у прочих — при наведении. */
 .tab .close,
 .gadd {
-  width: 20px;
-  height: 20px;
+  width: var(--unit-20);
+  height: var(--unit-20);
   padding: 0;
   justify-content: center;
   display: none;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--motion-hover), color var(--motion-hover);
 }
 
 .tab .close {
-  margin-left: -4px;
+  margin-left: calc(-1 * var(--unit-4));
 }
 
 .tab.active .close,
@@ -607,7 +552,7 @@ button:not(:disabled),
 .tab:hover .close,
 .group:hover .gadd {
   background: var(--hover);
-  animation: fade-in 0.12s ease-out;
+  animation: fade-in var(--motion-hover) ease-out;
 }
 
 .tab:hover .lbl {
@@ -621,21 +566,21 @@ button:not(:disabled),
 }
 
 .tab .close:hover {
-  background: color-mix(in srgb, var(--c-red) 16%, transparent);
+  background: var(--danger-wash);
   color: var(--c-red);
 }
 
 /* ---------- заголовок группы ---------- */
 
 .group {
-  height: 22px;
+  height: var(--unit-22);
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 2px 0 4px;
-  margin: 4px 4px 1px;
+  gap: var(--unit-4);
+  padding: 0 var(--unit-2) 0 var(--unit-4);
+  margin: var(--unit-4) var(--unit-4) var(--unit-1);
   border-radius: var(--radius);
-  transition: background-color 0.12s;
+  transition: background-color var(--motion-hover);
 }
 
 .group:hover {
@@ -644,11 +589,11 @@ button:not(:disabled),
 
 .chev {
   flex: none;
-  width: 13px;
-  height: 13px;
+  width: var(--unit-13);
+  height: var(--unit-13);
   background: var(--dim);
-  mask: url("../icons/lucide/chevron-down.svg") center / 13px no-repeat;
-  transition: transform 0.18s var(--ease);
+  mask: url("../icons/lucide/chevron-down.svg") center / var(--unit-13) no-repeat;
+  transition: transform var(--motion-layout) var(--ease);
 }
 
 /* Папка группы: свёрнута — закрыта, развёрнута — створка отклонена и виден
@@ -657,9 +602,9 @@ button:not(:disabled),
 .folder {
   flex: none;
   position: relative;
-  width: 14px;
-  height: 12px;
-  margin-inline: 1px;
+  width: var(--unit-14);
+  height: var(--unit-12);
+  margin-inline: var(--unit-1);
   color: var(--gc, var(--c-grey));
 }
 
@@ -671,8 +616,8 @@ button:not(:disabled),
 }
 
 .f-back {
-  inset: 2px 0 0;
-  border-radius: 2px;
+  inset: var(--unit-2) 0 0;
+  border-radius: var(--radius-tiny);
   background: currentColor;
   opacity: 0.5;
 }
@@ -680,39 +625,39 @@ button:not(:disabled),
 /* Ушко папки. */
 .f-back::before {
   content: "";
-  top: -2px;
+  top: calc(-1 * var(--unit-2));
   left: 0;
-  width: 6px;
-  height: 4px;
-  border-radius: 2px 2px 0 0;
+  width: var(--unit-6);
+  height: var(--unit-4);
+  border-radius: var(--radius-tiny) var(--radius-tiny) 0 0;
   background: inherit;
 }
 
 .f-sheet {
-  top: 1px;
-  left: 3px;
-  right: 3px;
-  height: 7px;
-  border-radius: 1px;
+  top: var(--unit-1);
+  left: var(--unit-3);
+  right: var(--unit-3);
+  height: var(--unit-7);
+  border-radius: var(--radius-hairline);
   background: color-mix(in srgb, var(--fg) 86%, var(--bg));
-  transition: transform 0.22s var(--folder-ease), opacity 0.22s var(--folder-ease);
+  transition: transform var(--motion-folder) var(--folder-ease), opacity var(--motion-folder) var(--folder-ease);
 }
 
 .f-front {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 8px;
-  border-radius: 2px;
+  height: var(--unit-8);
+  border-radius: var(--radius-tiny);
   background: currentColor;
   transform-origin: 50% 100%;
   transform: skewX(-14deg) scaleY(0.8);
-  transition: transform 0.22s var(--folder-ease);
+  transition: transform var(--motion-folder) var(--folder-ease);
 }
 
 .group.collapsed .f-sheet {
   opacity: 0;
-  transform: translateY(3px);
+  transform: translateY(var(--unit-3));
 }
 
 .group.collapsed .f-front {
@@ -728,20 +673,20 @@ button:not(:disabled),
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  height: 17px;
-  line-height: 16px;
-  padding: 0 7px 1px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
+  height: var(--unit-17);
+  line-height: var(--unit-16);
+  padding: 0 var(--unit-7) var(--unit-1);
+  border-radius: var(--radius-pill);
+  font-size: var(--type-label);
+  font-weight: var(--weight-semibold);
   color: color-mix(in srgb, var(--gc, var(--c-grey)) 82%, var(--fg));
   background: color-mix(in srgb, var(--gc, var(--c-grey)) 20%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gc, var(--c-grey)) 28%, transparent);
+  box-shadow: inset 0 0 0 var(--unit-1) color-mix(in srgb, var(--gc, var(--c-grey)) 28%, transparent);
 }
 
 .gtitle:empty::before {
   content: "Без названия";
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   opacity: 0.75;
 }
 
@@ -752,13 +697,13 @@ button:not(:disabled),
 .count {
   flex: none;
   margin-left: auto;
-  min-width: 16px;
-  height: 15px;
-  line-height: 14px;
-  padding: 0 4px 1px;
-  border-radius: 999px;
+  min-width: var(--unit-16);
+  height: var(--unit-15);
+  line-height: var(--unit-14);
+  padding: 0 var(--unit-4) var(--unit-1);
+  border-radius: var(--radius-pill);
   text-align: center;
-  font-size: 10.5px;
+  font-size: var(--type-caption);
   font-variant-numeric: tabular-nums;
   color: var(--dim);
   background: var(--hover);
@@ -769,17 +714,17 @@ button:not(:disabled),
 .gadd {
   margin-left: 0;
   align-items: center;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   color: var(--dim);
 }
 
 .gadd[data-icon]::before {
-  width: 13px;
-  height: 13px;
+  width: var(--unit-13);
+  height: var(--unit-13);
 }
 
 .group:hover .gadd {
-  margin-left: 4px;
+  margin-left: var(--unit-4);
 }
 
 .gadd:hover {
@@ -791,12 +736,12 @@ button:not(:disabled),
   flex: 1;
   min-width: 0;
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--fg);
   background: var(--bg);
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  padding: 1px 7px;
+  border: var(--unit-1) solid var(--accent);
+  border-radius: var(--radius-pill);
+  padding: var(--unit-1) var(--unit-7);
   outline: none;
 }
 
@@ -806,14 +751,14 @@ button:not(:disabled),
   height: var(--row-h);
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 2px 4px 0;
-  padding: 0 7px;
+  gap: var(--unit-7);
+  margin: var(--unit-2) var(--unit-4) 0;
+  padding: 0 var(--unit-7);
   border-radius: var(--radius);
   color: var(--dim);
   text-align: left;
   flex: none;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--motion-hover), color var(--motion-hover);
 }
 
 #new-tab:hover {
@@ -822,7 +767,7 @@ button:not(:disabled),
 }
 
 .plus {
-  width: 16px;
+  width: var(--unit-16);
   display: flex;
   justify-content: center;
 }
@@ -835,41 +780,41 @@ button:not(:disabled),
 
 .tab.drop-before,
 .group.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 var(--unit-2) 0 var(--accent);
 }
 
 .tab.drop-after,
 .group.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 calc(-1 * var(--unit-2)) 0 var(--accent);
 }
 
 .pin.drop-before {
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset var(--unit-2) 0 0 var(--accent);
 }
 
 .pin.drop-after {
-  box-shadow: inset -2px 0 0 var(--accent);
+  box-shadow: inset calc(-1 * var(--unit-2)) 0 0 var(--accent);
 }
 
 .drop-onto {
-  outline: 1.5px dashed var(--accent);
-  outline-offset: -1.5px;
+  outline: var(--unit-1-5) dashed var(--accent);
+  outline-offset: calc(-1 * var(--unit-1-5));
   background: var(--selected);
 }
 
 #scroll.drop-end #filler {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 var(--unit-2) 0 var(--accent);
 }
 
 #drag-image {
   position: fixed;
-  top: -100px;
+  top: calc(-1 * var(--unit-100));
   left: 0;
-  padding: 4px 10px;
-  border-radius: 6px;
+  padding: var(--unit-4) var(--unit-10);
+  border-radius: var(--radius-control);
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
 
@@ -878,7 +823,7 @@ button:not(:disabled),
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(-3px) scale(0.97);
+    transform: translateY(calc(-1 * var(--unit-3))) scale(0.97);
   }
 }
 
@@ -887,13 +832,13 @@ button:not(:disabled),
   z-index: 10;
   background: var(--menu-bg);
   color: var(--menu-fg);
-  border-radius: 10px;
-  animation: pop-in 0.12s var(--ease);
-  min-width: 180px;
-  max-width: calc(100vw - 8px);
-  padding: 5px;
+  border-radius: var(--radius-large);
+  animation: pop-in var(--motion-hover) var(--ease);
+  min-width: var(--size-menu-min);
+  max-width: calc(100vw - var(--unit-8));
+  padding: var(--unit-5);
   /* Без обводки: меню отделяет только мягкая тень. */
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28), 0 2px 8px rgb(0 0 0 / 0.14);
+  box-shadow: var(--pop-shadow);
 }
 
 #menu[hidden] {
@@ -903,10 +848,10 @@ button:not(:disabled),
 .mi {
   display: flex;
   align-items: center;
-  gap: 9px;
-  height: 27px;
-  padding: 0 9px;
-  border-radius: 7px;
+  gap: var(--unit-9);
+  height: var(--unit-27);
+  padding: 0 var(--unit-9);
+  border-radius: var(--radius-medium);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -926,8 +871,8 @@ button:not(:disabled),
 /* Сочетание клавиш справа от пункта. */
 .mi-kbd {
   flex: none;
-  margin-left: 18px;
-  font-size: 11px;
+  margin-left: var(--unit-18);
+  font-size: var(--type-label);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -940,12 +885,12 @@ button:not(:disabled),
 }
 
 .mi-more {
-  margin-left: 12px;
+  margin-left: var(--unit-12);
 }
 
 .mi.back {
   color: var(--dim);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .mi.danger {
@@ -958,8 +903,8 @@ button:not(:disabled),
 
 .dot {
   flex: none;
-  width: 9px;
-  height: 9px;
+  width: var(--unit-9);
+  height: var(--unit-9);
   border-radius: 50%;
   background: var(--gc, var(--c-grey));
 }
@@ -967,28 +912,28 @@ button:not(:disabled),
 /* «Без контейнера»: пустой кружок на месте цветного — пункты стоят ровно. */
 .dot.none {
   background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--faint);
+  box-shadow: inset 0 0 0 var(--unit-1-5) var(--faint);
 }
 
 .sep {
-  height: 1px;
-  margin: 4px 9px;
+  height: var(--unit-1);
+  margin: var(--unit-4) var(--unit-9);
   background: color-mix(in srgb, var(--menu-fg) 7%, transparent);
 }
 
 .swatches {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
-  padding: 6px 10px;
+  gap: var(--unit-7);
+  padding: var(--unit-6) var(--unit-10);
 }
 
 .swatch {
-  width: 16px;
-  height: 16px;
+  width: var(--unit-16);
+  height: var(--unit-16);
   border-radius: 50%;
   background: var(--gc);
-  transition: transform 0.1s var(--ease);
+  transition: transform var(--motion-quick) var(--ease);
 }
 
 .swatch:hover {
@@ -996,7 +941,7 @@ button:not(:disabled),
 }
 
 .swatch.current {
-  box-shadow: 0 0 0 2px var(--menu-bg), 0 0 0 3.5px var(--fg);
+  box-shadow: 0 0 0 var(--unit-2) var(--menu-bg), 0 0 0 var(--unit-3-5) var(--fg);
 }
 
 /* ---------- ползунок (громкость) ---------- */
@@ -1004,7 +949,7 @@ button:not(:disabled),
 .range {
   --fill: var(--accent);
   min-width: 0;
-  height: 18px;
+  height: var(--unit-18);
   margin: 0;
   padding: 0;
   appearance: none;
@@ -1017,25 +962,25 @@ button:not(:disabled),
 }
 
 .range::-moz-range-track {
-  height: 4px;
-  border-radius: 2px;
+  height: var(--unit-4);
+  border-radius: var(--radius-tiny);
   background: var(--track);
 }
 
 .range::-moz-range-progress {
-  height: 4px;
-  border-radius: 2px;
+  height: var(--unit-4);
+  border-radius: var(--radius-tiny);
   background: var(--fill);
 }
 
 .range::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: var(--unit-12);
+  height: var(--unit-12);
   border: 0;
   border-radius: 50%;
   background: var(--fg);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
-  transition: transform 0.12s var(--ease);
+  box-shadow: var(--shadow-thumb);
+  transition: transform var(--motion-hover) var(--ease);
 }
 
 .range:hover::-moz-range-thumb,
@@ -1048,27 +993,27 @@ button:not(:disabled),
 }
 
 .range:focus-visible::-moz-range-thumb {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 var(--unit-3) var(--focus-ring);
 }
 
 /* ---------- плеер: по строке на звучащую вкладку ---------- */
 
 #player {
-  --pr-h: 34px;
-  --pr-gap: 2px;
+  --pr-h: var(--size-player-row);
+  --pr-gap: var(--size-player-gap);
   position: relative;
   isolation: isolate;
   overflow: hidden;
   flex: none;
   /* Карточка с небольшими отступами от краёв панели, скруглена целиком. */
-  margin: 2px 3px 3px;
-  padding: 3px 4px;
-  border-radius: 12px;
+  margin: var(--unit-2) var(--unit-3) var(--unit-3);
+  padding: var(--unit-3) var(--unit-4);
+  border-radius: var(--radius-panel);
   background:
     radial-gradient(120% 160% at 0% 0%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 65%),
     var(--surface);
   box-shadow: var(--shadow);
-  animation: pop-in 0.16s var(--ease);
+  animation: pop-in var(--motion-appear) var(--ease);
 }
 
 #player[hidden] {
@@ -1078,21 +1023,23 @@ button:not(:disabled),
 /* Обложка центрального трека, размытая в цветное пятно под всем плеером. */
 #player-bg {
   position: absolute;
-  inset: -30px;
+  inset: calc(-1 * var(--unit-30));
   z-index: -1;
-  background: center / cover no-repeat;
-  filter: blur(26px) saturate(1.6);
-  opacity: 0;
-  transition: opacity 0.5s var(--ease);
+  filter: blur(var(--unit-26)) saturate(1.6);
+  opacity: var(--player-cover-quiet-opacity);
+  transition: opacity var(--motion-cover) var(--ease);
   pointer-events: none;
 }
 
-#player.has-cover #player-bg {
-  opacity: 0.42;
+#player.is-playing #player-bg {
+  opacity: var(--player-cover-opacity);
 }
 
-#player.has-cover:not(.is-playing) #player-bg {
-  opacity: 0.22;
+.player-cover {
+  position: absolute;
+  inset: 0;
+  background: center / cover no-repeat;
+  opacity: 0;
 }
 
 #player-list {
@@ -1106,14 +1053,14 @@ button:not(:disabled),
    на сцене, поэтому дальние строки естественно мельчают. */
 #player.wheel #player-list {
   position: relative;
-  height: 104px;
-  perspective: 520px;
+  height: var(--size-wheel-height);
+  perspective: var(--size-wheel-perspective);
   perspective-origin: 50% 50%;
   overflow: hidden;
 }
 
 #player.wheel-tall #player-list {
-  height: 144px;
+  height: var(--size-wheel-tall-height);
 }
 
 #player.wheel .pr {
@@ -1150,10 +1097,10 @@ button:not(:disabled),
   height: var(--pr-h);
   display: flex;
   align-items: center;
-  gap: 1px;
-  padding: 0 2px 0 3px;
-  border-radius: 7px;
-  transition: background-color 0.12s;
+  gap: var(--unit-1);
+  padding: 0 var(--unit-2) 0 var(--unit-3);
+  border-radius: var(--radius-medium);
+  transition: background-color var(--motion-hover);
 }
 
 .pr:hover {
@@ -1161,35 +1108,35 @@ button:not(:disabled),
 }
 
 .pr.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 var(--unit-2) 0 var(--accent);
 }
 
 .pr.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 calc(-1 * var(--unit-2)) 0 var(--accent);
 }
 
 .pr-art {
   flex: none;
-  width: 28px;
-  height: 28px;
-  margin-right: 6px;
+  width: var(--unit-28);
+  height: var(--unit-28);
+  margin-right: var(--unit-6);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   overflow: hidden;
   background: var(--raised);
   cursor: pointer;
-  transition: box-shadow 0.15s;
+  transition: box-shadow var(--motion-control);
 }
 
 .pr.playing .pr-art {
-  box-shadow: 0 0 0 1.5px var(--accent), 0 2px 8px color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: 0 0 0 var(--unit-1-5) var(--accent), 0 var(--unit-2) var(--unit-8) color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .pr-art img {
-  width: 16px;
-  height: 16px;
+  width: var(--unit-16);
+  height: var(--unit-16);
 }
 
 .pr-art.cover img {
@@ -1215,15 +1162,15 @@ button:not(:disabled),
 }
 
 .pr-title {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--type-small);
+  font-weight: var(--weight-semibold);
 }
 
 .pr-sub {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
+  gap: var(--unit-4);
+  font-size: var(--type-caption);
   color: var(--dim);
 }
 
@@ -1236,34 +1183,38 @@ button:not(:disabled),
 /* Эквалайзер «играет»: три полоски, только transform — дёшево. */
 .eq {
   flex: none;
-  display: none;
+  display: flex;
+  visibility: hidden;
   align-items: flex-end;
-  gap: 1px;
-  width: 9px;
-  height: 8px;
+  gap: var(--unit-1);
+  width: var(--unit-9);
+  height: var(--unit-8);
 }
 
-.pr.playing .eq {
-  display: flex;
+.pr.audible .eq {
+  visibility: visible;
 }
 
 .eq i {
   flex: 1;
   height: 100%;
-  border-radius: 1px;
+  border-radius: var(--radius-hairline);
   background: var(--accent);
   transform-origin: bottom;
-  animation: eq 0.9s ease-in-out infinite alternate;
 }
 
-.eq i:nth-child(2) {
-  animation-duration: 0.65s;
-  animation-delay: -0.3s;
+.pr.audible .eq i {
+  animation: eq var(--motion-eq-slow) ease-in-out infinite alternate;
 }
 
-.eq i:nth-child(3) {
-  animation-duration: 0.8s;
-  animation-delay: -0.55s;
+.pr.audible .eq i:nth-child(2) {
+  animation-duration: var(--motion-eq-fast);
+  animation-delay: calc(-1 * var(--motion-short-loop));
+}
+
+.pr.audible .eq i:nth-child(3) {
+  animation-duration: var(--motion-eq-medium);
+  animation-delay: calc(-1 * var(--motion-spinner));
 }
 
 @keyframes eq {
@@ -1281,15 +1232,15 @@ button:not(:disabled),
 
 .pl-btn {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: var(--unit-24);
+  height: var(--unit-24);
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
   color: var(--dim);
   cursor: pointer;
-  transition: background-color 0.12s, color 0.12s, transform 0.1s var(--ease);
+  transition: background-color var(--motion-hover), color var(--motion-hover), transform var(--motion-quick) var(--ease);
 }
 
 .pl-btn[hidden] {
@@ -1310,8 +1261,8 @@ button:not(:disabled),
    тонкую линию. 12 px (как у паузы) — чисто. */
 .pl-btn[data-icon]::before,
 .pr-vol .vicon[data-icon]::before {
-  width: 12px;
-  height: 12px;
+  width: var(--unit-12);
+  height: var(--unit-12);
 }
 
 /* Маленькая пауза — у боковых строк барабана; у центральной её роль
@@ -1321,18 +1272,18 @@ button:not(:disabled),
 }
 
 .pl-play[data-icon]::before {
-  width: 12px;
-  height: 12px;
+  width: var(--unit-12);
+  height: var(--unit-12);
 }
 
 /* Позиция трека у боковых строк — тонкая линия по низу (у центральной
    позиция на пульте). */
 .pr-bar {
   position: absolute;
-  left: 37px;
-  right: 6px;
+  left: var(--unit-37);
+  right: var(--unit-6);
   bottom: 0;
-  height: 6px;
+  height: var(--unit-6);
   display: flex;
   align-items: flex-end;
   pointer-events: none;
@@ -1351,9 +1302,9 @@ button:not(:disabled),
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 1px;
-  height: 2px;
-  border-radius: 1px;
+  bottom: var(--unit-1);
+  height: var(--unit-2);
+  border-radius: var(--radius-hairline);
 }
 
 .pr-bar::before {
@@ -1365,7 +1316,7 @@ button:not(:disabled),
   background: var(--accent);
   transform-origin: left;
   transform: scaleX(0);
-  transition: transform 0.5s linear;
+  transition: transform var(--motion-slow) linear;
 }
 
 .pr:not(.playing) .pr-fill {
@@ -1376,20 +1327,20 @@ button:not(:disabled),
 
 #deck {
   position: relative;
-  padding: 2px 6px 3px;
+  padding: var(--unit-2) var(--unit-6) var(--unit-3);
 }
 
 #deck-seek {
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 18px;
+  gap: var(--unit-7);
+  height: var(--unit-18);
 }
 
 .deck-time {
   flex: none;
   min-width: 2.6em;
-  font-size: 10px;
+  font-size: var(--type-caption);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -1402,8 +1353,8 @@ button:not(:disabled),
   --p: 0;
   position: relative;
   flex: 1;
-  height: 14px;
-  border-radius: 999px;
+  height: var(--unit-14);
+  border-radius: var(--radius-pill);
   outline: none;
 }
 
@@ -1414,10 +1365,10 @@ button:not(:disabled),
   left: 0;
   right: 0;
   top: 50%;
-  height: 4px;
-  margin-top: -2px;
-  border-radius: 999px;
-  transition: height 0.15s var(--ease), margin 0.15s var(--ease);
+  height: var(--unit-4);
+  margin-top: calc(-1 * var(--unit-2));
+  border-radius: var(--radius-pill);
+  transition: height var(--motion-control) var(--ease), margin var(--motion-control) var(--ease);
 }
 
 #deck-bar::before {
@@ -1428,7 +1379,7 @@ button:not(:disabled),
   background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, var(--fg)), var(--accent));
   transform-origin: left;
   transform: scaleX(var(--p));
-  transition: transform 0.5s linear, height 0.15s var(--ease), margin 0.15s var(--ease);
+  transition: transform var(--motion-slow) linear, height var(--motion-control) var(--ease), margin var(--motion-control) var(--ease);
 }
 
 #player:not(.is-playing) #deck-fill {
@@ -1446,21 +1397,21 @@ button:not(:disabled),
   height: 0;
   pointer-events: none;
   transform: translateX(calc(var(--p) * 100%));
-  transition: transform 0.5s linear;
+  transition: transform var(--motion-slow) linear;
 }
 
 #deck-thumb::before {
   content: "";
   position: absolute;
-  left: -6px;
-  top: -6px;
-  width: 12px;
-  height: 12px;
+  left: calc(-1 * var(--unit-6));
+  top: calc(-1 * var(--unit-6));
+  width: var(--unit-12);
+  height: var(--unit-12);
   border-radius: 50%;
   background: var(--fg);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  box-shadow: var(--shadow-thumb);
   transform: scale(0);
-  transition: transform 0.15s var(--ease);
+  transition: transform var(--motion-control) var(--ease);
 }
 
 #deck.seekable #deck-bar {
@@ -1471,8 +1422,8 @@ button:not(:disabled),
 #deck.seekable #deck-bar:hover #deck-fill,
 #deck.dragging #deck-bar::before,
 #deck.dragging #deck-fill {
-  height: 6px;
-  margin-top: -3px;
+  height: var(--unit-6);
+  margin-top: calc(-1 * var(--unit-3));
 }
 
 #deck.seekable #deck-bar:hover #deck-thumb::before,
@@ -1487,20 +1438,20 @@ button:not(:disabled),
 }
 
 #deck-bar:focus-visible::before {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 var(--unit-2) var(--focus-ring);
 }
 
 /* Время под курсором. */
 #deck-tip {
   position: absolute;
   bottom: 100%;
-  margin-bottom: 3px;
-  padding: 2px 5px;
-  border-radius: 5px;
+  margin-bottom: var(--unit-3);
+  padding: var(--unit-2) var(--unit-5);
+  border-radius: var(--radius-control);
   background: var(--raised);
   box-shadow: var(--pop-shadow);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: var(--type-caption);
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
   transform: translateX(-50%);
   pointer-events: none;
@@ -1515,10 +1466,10 @@ button:not(:disabled),
 #deck-live {
   display: none;
   align-items: center;
-  gap: 5px;
+  gap: var(--unit-5);
   margin: 0 auto;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--type-caption);
+  font-weight: var(--weight-bold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--c-red);
@@ -1526,11 +1477,11 @@ button:not(:disabled),
 
 #deck-live::before {
   content: "";
-  width: 6px;
-  height: 6px;
+  width: var(--unit-6);
+  height: var(--unit-6);
   border-radius: 50%;
   background: currentColor;
-  animation: live-dot 1.2s ease-in-out infinite alternate;
+  animation: live-dot var(--motion-pulse) ease-in-out infinite alternate;
 }
 
 @keyframes live-dot {
@@ -1560,22 +1511,22 @@ button:not(:disabled),
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  margin-top: 1px;
+  gap: var(--unit-6);
+  margin-top: var(--unit-1);
 }
 
 .dk-btn {
   position: relative;
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: var(--unit-30);
+  height: var(--unit-30);
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
   color: var(--fg);
   cursor: pointer;
-  transition: background-color 0.12s, color 0.12s, opacity 0.12s, transform 0.12s var(--ease);
+  transition: background-color var(--motion-hover), color var(--motion-hover), opacity var(--motion-hover), transform var(--motion-hover) var(--ease);
 }
 
 .dk-btn:hover:not(.off) {
@@ -1593,53 +1544,53 @@ button:not(:disabled),
 }
 
 .dk-btn[data-icon]::before {
-  width: 15px;
-  height: 15px;
+  width: var(--unit-15);
+  height: var(--unit-15);
 }
 
 /* ±10 с: плашки с текстом на полупрозрачной подложке, как кнопки панели. */
 .dk-skip {
   width: auto;
-  min-width: 38px;
-  height: 24px;
-  margin: 0 2px;
-  padding: 0 8px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--fg) 11%, transparent);
+  min-width: var(--unit-38);
+  height: var(--unit-24);
+  margin: 0 var(--unit-2);
+  padding: 0 var(--unit-8);
+  border-radius: var(--radius-medium);
+  background: var(--border);
   color: color-mix(in srgb, var(--fg) 82%, transparent);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: var(--type-label);
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 
 /* «« 10» и «10 »»: стрелки снаружи, число ближе к центру пульта. */
 .dk-skip {
-  gap: 2px;
-  padding: 0 8px 0 6px;
+  gap: var(--unit-2);
+  padding: 0 var(--unit-8) 0 var(--unit-6);
 }
 
 .dk-skip[data-act="forward"] {
   flex-direction: row-reverse;
-  padding: 0 6px 0 8px;
+  padding: 0 var(--unit-6) 0 var(--unit-8);
 }
 
 .dk-skip[data-icon]::before {
-  width: 14px;
-  height: 14px;
+  width: var(--unit-14);
+  height: var(--unit-14);
 }
 
 .dk-btn.dk-skip:hover:not(.off) {
-  background: color-mix(in srgb, var(--fg) 18%, transparent);
+  background: var(--track);
   color: var(--fg);
 }
 
 .dk-play {
-  width: 36px;
-  height: 36px;
-  margin: 0 4px;
+  width: var(--unit-36);
+  height: var(--unit-36);
+  margin: 0 var(--unit-4);
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 var(--unit-2) var(--unit-10) var(--focus-ring);
 }
 
 .dk-play:hover:not(.off) {
@@ -1647,29 +1598,29 @@ button:not(:disabled),
 }
 
 .dk-play[data-icon]::before {
-  width: 15px;
-  height: 15px;
+  width: var(--unit-15);
+  height: var(--unit-15);
 }
 
 .dk-play[data-icon="play-fill"]::before {
-  margin-left: 2px;
+  margin-left: var(--unit-2);
 }
 
 /* Команда ушла, ответа ещё нет: вокруг кнопки бежит кольцо. */
 .dk-play::after {
   content: "";
   position: absolute;
-  inset: -3px;
+  inset: calc(-1 * var(--unit-3));
   border-radius: 50%;
-  border: 2px solid transparent;
+  border: var(--unit-2) solid transparent;
   border-top-color: var(--accent);
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--motion-control);
 }
 
 #player.pending .dk-play::after {
   opacity: 1;
-  animation: spin 0.8s linear infinite;
+  animation: spin var(--motion-eq-medium) linear infinite;
 }
 
 @keyframes spin {
@@ -1682,15 +1633,15 @@ button:not(:disabled),
 #deck-note {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 2px 0 3px;
-  padding: 4px 6px 4px 8px;
-  border-radius: 7px;
+  gap: var(--unit-6);
+  margin: var(--unit-2) 0 var(--unit-3);
+  padding: var(--unit-4) var(--unit-6) var(--unit-4) var(--unit-8);
+  border-radius: var(--radius-medium);
   background: color-mix(in srgb, var(--c-yellow) 14%, var(--surface));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-yellow) 30%, transparent);
-  font-size: 10.5px;
+  box-shadow: inset 0 0 0 var(--unit-1) color-mix(in srgb, var(--c-yellow) 30%, transparent);
+  font-size: var(--type-caption);
   line-height: 1.3;
-  animation: pop-in 0.16s var(--ease);
+  animation: pop-in var(--motion-appear) var(--ease);
 }
 
 #deck-note[hidden] {
@@ -1704,12 +1655,12 @@ button:not(:disabled),
 
 #deck-reload {
   flex: none;
-  padding: 3px 7px;
-  border-radius: 6px;
+  padding: var(--unit-3) var(--unit-7);
+  border-radius: var(--radius-control);
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: var(--type-caption);
+  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 
@@ -1730,7 +1681,7 @@ button:not(:disabled),
    (padding + content-box), чтобы не упирался в соседей. Без тени: строки
    барабана наклонены 3D-трансформацией, filter на них рисуется с артефактами. */
 .pr-plugin.on {
-  padding: 2px;
+  padding: var(--unit-2);
   background: var(--accent) content-box;
   color: var(--on-accent);
 }
@@ -1743,55 +1694,49 @@ button:not(:disabled),
 /* ---------- сводка, подписи разделов и переключатели в меню ---------- */
 
 .mi-head {
-  padding: 5px 9px 3px;
-  font-size: 11px;
+  padding: var(--unit-5) var(--unit-9) var(--unit-3);
+  font-size: var(--type-label);
   color: var(--faint);
 }
 
 /* Число вкладок группы в покое — с тем же отступом от края, что раньше;
    при наведении справа от него встаёт «＋ Вкладка». */
 .group .count {
-  margin-right: 4px;
+  margin-right: var(--unit-4);
 }
 
 .group:hover .count {
   margin-right: 0;
 }
 
-/* Смена темы — разом, без поэлементных переходов цвета вразнобой. */
-.theme-switching,
-.theme-switching * {
-  transition: none !important;
-}
-
 /* Список плашек (скорость в плеере). */
 #menu.compact {
   min-width: 0;
-  padding: 4px 5px 5px;
+  padding: var(--unit-4) var(--unit-5) var(--unit-5);
 }
 
 /* Скорость — столбиком: узкий список плашек. */
 .chips {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--unit-2);
 }
 
 .chip {
-  height: 23px;
-  min-width: 64px;
-  padding: 0 10px;
+  height: var(--unit-23);
+  min-width: var(--size-volume-min);
+  padding: 0 var(--unit-10);
   text-align: left;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--menu-fg);
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: var(--type-label);
+  font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--motion-hover), color var(--motion-hover);
 }
 
 .chip:hover {
@@ -1801,18 +1746,16 @@ button:not(:disabled),
 .chip.on {
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
-
-
 
 /* ---------- пункт меню с галочкой ---------- */
 
 .mi .check {
   flex: none;
-  width: 14px;
-  height: 14px;
-  margin-right: 8px;
+  width: var(--unit-14);
+  height: var(--unit-14);
+  margin-right: var(--unit-8);
   display: inline-flex;
   color: var(--accent);
 }
@@ -1821,9 +1764,9 @@ button:not(:disabled),
 
 #closed {
   flex: none;
-  margin: 0 4px 2px;
-  border-top: 1px solid var(--border);
-  padding-top: 2px;
+  margin: 0 var(--unit-4) var(--unit-2);
+  border-top: var(--unit-1) solid var(--border);
+  padding-top: var(--unit-2);
 }
 
 #closed[hidden] {
@@ -1831,17 +1774,17 @@ button:not(:disabled),
 }
 
 #closed-head {
-  height: 22px;
+  height: var(--unit-22);
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 4px;
+  gap: var(--unit-5);
+  padding: 0 var(--unit-4);
   border-radius: var(--radius);
   color: var(--dim);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--type-label);
+  font-weight: var(--weight-semibold);
   cursor: pointer;
-  transition: background-color 0.12s;
+  transition: background-color var(--motion-hover);
 }
 
 #closed-head:hover {
@@ -1866,16 +1809,16 @@ button:not(:disabled),
 
 #closed-clear {
   margin-left: auto;
-  width: 18px;
-  height: 18px;
+  width: var(--unit-18);
+  height: var(--unit-18);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   color: var(--dim);
   opacity: 0;
   cursor: pointer;
-  transition: opacity 0.12s, background-color 0.12s, color 0.12s;
+  transition: opacity var(--motion-hover), background-color var(--motion-hover), color var(--motion-hover);
 }
 
 #closed.open #closed-head:hover #closed-clear {
@@ -1888,8 +1831,8 @@ button:not(:disabled),
 }
 
 #closed-clear[data-icon]::before {
-  width: 12px;
-  height: 12px;
+  width: var(--unit-12);
+  height: var(--unit-12);
 }
 
 #closed-list {
@@ -1906,13 +1849,13 @@ button:not(:disabled),
   height: var(--row-h);
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 3px 0 7px;
-  margin: 1px 0;
+  gap: var(--unit-7);
+  padding: 0 var(--unit-3) 0 var(--unit-7);
+  margin: var(--unit-1) 0;
   border-radius: var(--radius);
   color: var(--dim);
   cursor: pointer;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--motion-hover), color var(--motion-hover);
 }
 
 .ctab:hover {
@@ -1926,7 +1869,7 @@ button:not(:disabled),
 
 .ctab .ago {
   flex: none;
-  font-size: 10px;
+  font-size: var(--type-caption);
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
@@ -1942,16 +1885,16 @@ button:not(:disabled),
 
 .ctab:hover .close {
   display: flex;
-  width: 18px;
+  width: var(--unit-18);
 }
 
 /* Закрытое окно: число вкладок в нём. */
 .wcount {
   flex: none;
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  font-size: 10px;
+  min-width: var(--unit-16);
+  padding: 0 var(--unit-4);
+  border-radius: var(--radius-pill);
+  font-size: var(--type-caption);
   text-align: center;
   background: var(--press);
 }
@@ -1960,16 +1903,16 @@ button:not(:disabled),
 
 #deck-rate {
   flex: none;
-  height: 16px;
-  padding: 0 6px;
-  border-radius: 5px;
-  font-size: 10px;
-  font-weight: 600;
+  height: var(--unit-16);
+  padding: 0 var(--unit-6);
+  border-radius: var(--radius-control);
+  font-size: var(--type-caption);
+  font-weight: var(--weight-semibold);
   color: var(--dim);
   background: color-mix(in srgb, var(--fg) 10%, transparent);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background-color 0.12s, color 0.12s;
+  transition: background-color var(--motion-hover), color var(--motion-hover);
 }
 
 #deck-rate[hidden] {
@@ -1991,47 +1934,7 @@ button:not(:disabled),
    Иконка — маска поверх currentColor: цвет берётся из текста, поэтому
    одна и та же иконка работает в любой теме и на hover. */
 
-[data-icon]::before {
-  content: "";
-  flex: none;
-  width: 14px;
-  height: 14px;
-  background: currentColor;
-  mask: var(--icon) center / contain no-repeat;
-}
-
-[data-icon="x"] { --icon: url("../icons/lucide/x.svg"); }
-[data-icon="plus"] { --icon: url("../icons/lucide/plus.svg"); }
-[data-icon="volume"] { --icon: url("../icons/lucide/volume.svg"); }
-[data-icon="volume-1"] { --icon: url("../icons/lucide/volume-1.svg"); }
-[data-icon="volume-2"] { --icon: url("../icons/lucide/volume-2.svg"); }
-[data-icon="volume-x"] { --icon: url("../icons/lucide/volume-x.svg"); }
-[data-icon="tb-copy"] { --icon: url("../icons/lucide/thin/copy.svg"); }
-[data-icon="tb-moon"] { --icon: url("../icons/lucide/thin/moon.svg"); }
-[data-icon="tb-x"] { --icon: url("../icons/lucide/thin/x.svg"); }
-[data-icon="chevrons-left"] { --icon: url("../icons/lucide/chevrons-left.svg"); }
-[data-icon="chevrons-right"] { --icon: url("../icons/lucide/chevrons-right.svg"); }
-[data-icon="tb-settings"] { --icon: url("../icons/lucide/thin/settings.svg"); }
-[data-icon="puzzle"] { --icon: url("../icons/lucide/puzzle.svg"); }
-[data-icon="check"] { --icon: url("../icons/lucide/check.svg"); }
-[data-icon="mic"] { --icon: url("../icons/lucide/mic.svg"); }
-[data-icon="mic-off"] { --icon: url("../icons/lucide/mic-off.svg"); }
-[data-icon="play"] { --icon: url("../icons/lucide/play.svg"); }
-[data-icon="pause"] { --icon: url("../icons/lucide/pause.svg"); }
-[data-icon="play-fill"] { --icon: url("../icons/lucide/play-fill.svg"); }
-[data-icon="pause-fill"] { --icon: url("../icons/lucide/pause-fill.svg"); }
-[data-icon="skip-back-fill"] { --icon: url("../icons/lucide/skip-back-fill.svg"); }
-[data-icon="skip-forward-fill"] { --icon: url("../icons/lucide/skip-forward-fill.svg"); }
-[data-icon="rotate-ccw"] { --icon: url("../icons/lucide/rotate-ccw.svg"); }
-[data-icon="rotate-cw"] { --icon: url("../icons/lucide/rotate-cw.svg"); }
-[data-icon="moon"] { --icon: url("../icons/lucide/moon.svg"); }
-[data-icon="trash-2"] { --icon: url("../icons/lucide/trash-2.svg"); }
-[data-icon="settings"] { --icon: url("../icons/lucide/settings.svg"); }
-[data-icon="copy"] { --icon: url("../icons/lucide/copy.svg"); }
-[data-icon="chevron-left"] { --icon: url("../icons/lucide/chevron-left.svg"); }
-[data-icon="chevron-right"] { --icon: url("../icons/lucide/chevron-right.svg"); }
-
 .close[data-icon]::before {
-  width: 13px;
-  height: 13px;
+  width: var(--unit-13);
+  height: var(--unit-13);
 }

@@ -25,17 +25,17 @@
 // пружина (spring.js) доводит его до строки с лёгким перелётом — «трещотка».
 
 const PLAYER_TICK_MS = 500;
+const $player = document.getElementById("player");
 // Шаг барабана в градусах и высота строки задают его радиус: строки
 // касаются друг друга краями, как грани настоящего барабана.
 const WHEEL_STEP_DEG = 26;
-const WHEEL_ROW_H = 34;
+const WHEEL_ROW_H = parseFloat(getComputedStyle($player).getPropertyValue("--pr-h"));
 const WHEEL_RADIUS = WHEEL_ROW_H / 2 / Math.tan((WHEEL_STEP_DEG / 2) * (Math.PI / 180));
 const WHEEL_VISIBLE = 2.6;
 const WHEEL_SPRING = { stiffness: 420, damping: 24, mass: 0.9 };
 // Прокрутка тачпадом приходит мелкими порциями — щелчок на каждые столько пикселей.
 const WHEEL_PIXELS_PER_STEP = 60;
 const PLAYER_MIME = "application/x-sidebar-tabs-player";
-const $player = document.getElementById("player");
 const $playerList = document.getElementById("player-list");
 const playerEls = new Map();
 let playerRows = [];
@@ -110,6 +110,7 @@ function makePlayerRow(key) {
   subLine.className = "pr-sub";
   const eq = document.createElement("span");
   eq.className = "eq";
+  eq.setAttribute("aria-hidden", "true");
   eq.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
   const sub = document.createElement("span");
   subLine.append(eq, sub);
@@ -156,6 +157,8 @@ function updatePlayerRow(el, s) {
   const muted = isMuted(tab);
   if (setIfChanged(el, "playing", !!s.playing)) el.classList.toggle("playing", !!s.playing);
   if (setIfChanged(el, "muted", muted)) el.classList.toggle("muted", muted);
+  const audible = s.playing && s.audible && !s.pageMuted && !muted && volumeOf(s.tabId) > 0;
+  if (setIfChanged(el, "audible", !!audible)) el.classList.toggle("audible", !!audible);
 
   updatePluginButtons(p.plugins, s);
   updateVolumeControl(p.vol, s.tabId, false);
@@ -307,6 +310,7 @@ const $deckTip = document.getElementById("deck-tip");
 const $deckPos = document.getElementById("deck-pos");
 const $deckDur = document.getElementById("deck-dur");
 const $playerBg = document.getElementById("player-bg");
+const coverLayers = [...$playerBg.children];
 const deckBtn = (act) => $deck.querySelector(`[data-act="${act}"]`);
 const $dkPlay = deckBtn("toggle");
 const $dkPrev = deckBtn("previoustrack");
@@ -320,7 +324,11 @@ const NOTE_MS = 3500;
 const $deckNote = document.getElementById("deck-note");
 const $deckNoteText = document.getElementById("deck-note-text");
 const $deckReload = document.getElementById("deck-reload");
-let deckCover = null;
+let visibleCover = "";
+let visibleCoverLayer = coverLayers[0];
+let requestedCover = "";
+let readyCover = "";
+let coverFading = false;
 // Время под пальцем, пока тянут ползунок: позиция с сайта его не перебивает.
 let deckDragTime = null;
 
@@ -332,17 +340,69 @@ function canSkip(s) {
   return !!(s.position && s.canSeek) || s.actions.includes("seekforward");
 }
 
+async function showReadyCover() {
+  if (coverFading || readyCover === null || visibleCover === readyCover) return;
+  const url = readyCover;
+  const outgoing = visibleCoverLayer;
+  const incoming = url ? coverLayers.find((layer) => layer !== outgoing) : outgoing;
+  if (url) {
+    incoming.style.backgroundImage = `url(${JSON.stringify(url)})`;
+    incoming.style.zIndex = "1";
+  }
+
+  // Пока оба слоя участвуют в переходе, не меняем их картинки. Если
+  // колесо прокрутилось дальше, следующим покажем последний готовый кадр.
+  coverFading = true;
+  const style = getComputedStyle($playerBg);
+  const duration = parseFloat(style.getPropertyValue("--motion-cover"));
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const animation = reduced ? null : incoming.animate(
+    [{ opacity: url ? 0 : 1 }, { opacity: url ? 1 : 0 }],
+    { duration, easing: style.getPropertyValue("--ease").trim(), fill: "both" }
+  );
+  if (animation) await animation.finished.catch(() => {});
+  outgoing.style.opacity = "0";
+  outgoing.style.backgroundImage = "";
+  if (url) incoming.style.opacity = "1";
+  incoming.style.zIndex = "";
+  animation?.cancel();
+  visibleCoverLayer = incoming;
+  visibleCover = url;
+  coverFading = false;
+  showReadyCover();
+}
+
+function requestDeckCover(url) {
+  if (url === requestedCover) return;
+  requestedCover = url;
+  readyCover = null;
+  if (url === visibleCover || !url) {
+    readyCover = url;
+    showReadyCover();
+    return;
+  }
+  const image = new Image();
+  image.src = url;
+  image.decode().then(
+    () => {
+      if (requestedCover !== url) return;
+      readyCover = url;
+      showReadyCover();
+    },
+    () => {
+      if (requestedCover !== url) return;
+      readyCover = "";
+      showReadyCover();
+    }
+  );
+}
+
 function updateDeck() {
   const s = centerSession();
   deckSession = s;
+  const cover = s?.artwork && !brokenArtwork.has(s.artwork) ? s.artwork : "";
+  requestDeckCover(cover);
   if (!s) return;
-
-  const cover = s.artwork && !brokenArtwork.has(s.artwork) ? s.artwork : "";
-  if (cover !== deckCover) {
-    deckCover = cover;
-    $playerBg.style.backgroundImage = cover ? `url(${JSON.stringify(cover)})` : "";
-    $player.classList.toggle("has-cover", !!cover);
-  }
   $player.classList.toggle("is-playing", s.playing);
 
   const icon = s.playing ? "pause-fill" : "play-fill";
