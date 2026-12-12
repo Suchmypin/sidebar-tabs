@@ -225,13 +225,12 @@
         return true;
       }
       case "soloWindow": {
-        // Чистая стартовая точка: одно окно, одна пустая вкладка.
-        const windows = await browser.windows.getAll({ populate: true });
-        const [keep, ...rest] = windows;
-        const blank = await browser.tabs.create({ windowId: keep.id, url: "about:blank", active: true });
-        await browser.tabs.remove(keep.tabs.map((t) => t.id));
-        await Promise.all(rest.map((w) => browser.windows.remove(w.id)));
-        return blank.id;
+        // Новое окно уже имеет активную вкладку. Замена вкладок в первом
+        // окне при запуске может оставить Firefox без выбранной вкладки.
+        const windows = await browser.windows.getAll();
+        await browser.windows.create({ url: "about:blank" });
+        await Promise.all(windows.map((window) => browser.windows.remove(window.id)));
+        return true;
       }
       case "openWindow":
         return (await browser.windows.create({ url: cmd.url })).id;
