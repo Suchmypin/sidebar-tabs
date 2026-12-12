@@ -1272,6 +1272,7 @@ scenario("перезапуск: подгруппы создаются через
 });
 
 scenario("перетаскивание: вкладки создают подгруппу, группа переносится вместе с потомками", async () => {
+  await cmd("soloWindow");
   const windowId = await cmd("uiOpen");
   panelOpened = true;
   const [first, second, outside] = await Promise.all(["a", "b", "c"].map((id) =>
