@@ -16,8 +16,8 @@ jobs:
       - run: ./build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: sidebar-tabs.xpi
-          path: dist/sidebar-tabs.xpi
+          name: vertical-tabs.xpi
+          path: dist/vertical-tabs.xpi
 
   firefox-session:
     runs-on: ubuntu-latest
