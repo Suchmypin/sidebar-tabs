@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="icons/icon.svg" width="72" alt="">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="icons/icon.svg">
+  <img src="docs/vertical-tabs-logo.gif" width="96" alt="">
+</picture>
 
 # Vertical Tabs
 
