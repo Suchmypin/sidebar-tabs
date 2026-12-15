@@ -1,11 +1,9 @@
 <div align="center">
 
-<picture>
+<h1 align="center">Vertical Tabs&nbsp;&nbsp;<picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="icons/icon.svg">
-  <img src="docs/vertical-tabs-logo.gif" width="96" alt="">
-</picture>
-
-# Vertical Tabs
+  <img src="docs/vertical-tabs-logo.gif" width="64" height="64" align="middle" alt="">
+</picture></h1>
 
 Вертикальные вкладки для Firefox с вложенными группами, медиаплеером и восстановлением сессии.
 
