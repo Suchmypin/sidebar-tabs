@@ -1,6 +1,6 @@
-# Contributing to Sidebar Tabs
+# Contributing to Vertical Tabs
 
-Reports and pull requests are welcome in English or Russian. Use [Issues](https://github.com/Suchmypin/sidebar-tabs/issues/new/choose) for reproducible bugs and concrete requests, or [Discussions](https://github.com/Suchmypin/sidebar-tabs/discussions) for questions and early ideas.
+Reports and pull requests are welcome in English or Russian. Use [Issues](https://github.com/Suchmypin/vertical-tabs/issues/new/choose) for reproducible bugs and concrete requests, or [Discussions](https://github.com/Suchmypin/vertical-tabs/discussions) for questions and early ideas.
 
 ## Local development
 
@@ -9,7 +9,7 @@ Use Node.js 22+ and Firefox Developer Edition. Load `manifest.json` as a tempora
 ```sh
 npm test             # unit tests
 npm run e2e          # Firefox tests
-./build.sh           # build dist/sidebar-tabs.xpi
+./build.sh           # build dist/vertical-tabs.xpi
 npm run screenshots  # capture Firefox in isolated profiles
 ```
 

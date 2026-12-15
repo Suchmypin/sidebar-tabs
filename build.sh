@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Собирает расширение в dist/sidebar-tabs.xpi.
+# Собирает расширение в dist/vertical-tabs.xpi.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -7,7 +7,7 @@ python3 - <<'PY'
 import os, zipfile
 
 SHIP = ["manifest.json", "background.js", "shared", "content", "sidebar", "options", "icons", "plugins"]
-out = "dist/sidebar-tabs.xpi"
+out = "dist/vertical-tabs.xpi"
 os.makedirs("dist", exist_ok=True)
 
 files = []

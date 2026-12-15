@@ -1,6 +1,6 @@
 ---
 name: Bug report / Ошибка
-about: Report a reproducible problem with Sidebar Tabs
+about: Report a reproducible problem with Vertical Tabs
 title: ''
 labels: bug
 ---
@@ -13,7 +13,7 @@ labels: bug
 
 ## Environment / Окружение
 
-- Sidebar Tabs version
+- Vertical Tabs version
 - Firefox version and channel
 - Operating system
 

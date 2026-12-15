@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Sidebar Tabs",
-  "version": "5.25.8",
-  "description": "Компактная панель вкладок в боковой панели с нативными группами Firefox, плеером и громкостью вкладок + автосохранение вкладок в фоне на случай краша браузера или отключения питания.",
+  "name": "Vertical Tabs",
+  "version": "5.25.9",
+  "description": "Вертикальные вкладки для Firefox с вложенными группами, медиаплеером, регулировкой громкости и восстановлением сессии.",
   "browser_specific_settings": {
     "gecko": {
       "id": "minimal-tab-bar@local.ext",
@@ -57,7 +57,7 @@
     }
   ],
   "sidebar_action": {
-    "default_title": "Вкладки",
+    "default_title": "Vertical Tabs",
     "default_panel": "sidebar/sidebar.html",
     "default_icon": "icons/icon.svg",
     "open_at_install": true
