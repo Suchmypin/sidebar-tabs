@@ -51,6 +51,45 @@ read -r -d '' CSS <<'CSS_END' || true
 #sidebar-box:has(#sidebar[src="chrome://browser/content/webext-panels.xhtml"]) #sidebar-panel-header {
   display: none !important;
 }
+
+/* Firefox рисует рамку панели. Она же обрезает содержимое по углам.
+   Нижний радиус складывается из радиуса плеера (12px), отступа (3px)
+   и толщины рамки. Радиус и отступ плеера заданы в sidebar/sidebar.css. */
+#sidebar-box[sidebarcommand="minimal-tab-bar_local_ext-sidebar-action"] {
+  --vertical-tabs-frame-width: var(--border-width, 1px);
+  --vertical-tabs-frame-color: var(--chrome-content-separator-color);
+  --vertical-tabs-bottom-radius: calc(12px + 3px + var(--vertical-tabs-frame-width));
+  overflow: clip !important;
+  margin-block-end: var(--space-small, 4px) !important;
+  border-block-end: var(--vertical-tabs-frame-width) solid var(--vertical-tabs-frame-color) !important;
+  border-end-start-radius: var(--vertical-tabs-bottom-radius) !important;
+  border-end-end-radius: var(--vertical-tabs-bottom-radius) !important;
+}
+
+:root[lwtheme] #sidebar-box[sidebarcommand="minimal-tab-bar_local_ext-sidebar-action"] {
+  --vertical-tabs-frame-color: var(--sidebar-border-color, var(--chrome-content-separator-color));
+}
+
+/* Без лаунчера Firefox прижимает панель к краю окна и выпрямляет угол.
+   Возвращаем рамку и оставляем место для её скругления. */
+:root:not([inDOMFullscreen], [fullscreenNavToolboxHidden])
+  #sidebar-container[hidden] ~ #sidebar-box[sidebarcommand="minimal-tab-bar_local_ext-sidebar-action"] {
+  --sidebar-box-start-start-radius: var(--border-radius-medium) !important;
+  --sidebar-box-start-end-radius: var(--border-radius-medium) !important;
+  border-inline: var(--vertical-tabs-frame-width) solid var(--vertical-tabs-frame-color) !important;
+
+  &:not([sidebar-positionend]) {
+    margin-inline-start: var(--space-small, 4px) !important;
+  }
+
+  &[sidebar-positionend] {
+    margin-inline-end: var(--space-small, 4px) !important;
+  }
+}
+
+#sidebar-box[sidebarcommand="minimal-tab-bar_local_ext-sidebar-action"] #sidebar {
+  border-radius: 0 !important;
+}
 CSS_END
 
 read -r -d '' PREFS <<'PREFS_END' || true
